@@ -48,10 +48,8 @@ pub async fn reflect(
         enable_caching: false,
     };
 
-    let resp = provider
-        .complete(req)
-        .await
-        .map_err(|e| ReflectError::Provider(e.to_string()))?;
+    // Wrap the LLM call in a 60-second timeout and retry once on failure.
+    let resp = reflect_with_timeout(provider, req, 1).await?;
 
     let text = resp.text();
     let json_str = strip_code_fence(&text);
@@ -245,6 +243,44 @@ pub fn repair_truncated_json(s: &str) -> Option<String> {
         repaired.push('}');
     }
     Some(repaired)
+}
+
+/// Call `provider.complete()` with a timeout and optional retry.
+async fn reflect_with_timeout(
+    provider: &dyn LlmProvider,
+    req: CompletionRequest,
+    max_retries: usize,
+) -> Result<hermes_core::CompletionResponse> {
+    use tokio::time::{timeout, Duration};
+
+    let mut last_err: Option<String> = None;
+    for attempt in 0..=max_retries {
+        match timeout(Duration::from_secs(60), provider.complete(req.clone())).await {
+            Ok(Ok(resp)) => return Ok(resp),
+            Ok(Err(e)) => {
+                last_err = Some(e.to_string());
+                if attempt < max_retries {
+                    tracing::warn!(attempt, error = %e, "reflection transient error, retrying");
+                    tokio::time::sleep(Duration::from_secs(2u64.pow(attempt as u32))).await;
+                    continue;
+                }
+            }
+            Err(_) => {
+                last_err = Some("timeout after 60s".into());
+                if attempt < max_retries {
+                    tracing::warn!(attempt, "reflection timeout, retrying");
+                    tokio::time::sleep(Duration::from_secs(2u64.pow(attempt as u32))).await;
+                    continue;
+                }
+            }
+        }
+    }
+
+    Err(ReflectError::Provider(format!(
+        "reflection failed after {attempts} attempts: {last}",
+        attempts = max_retries + 1,
+        last = last_err.as_deref().unwrap_or("unknown error")
+    )))
 }
 
 #[cfg(test)]

@@ -8,12 +8,17 @@ use tauri::State;
 use crate::error::GuiError;
 use crate::state::{session_path_for, ActiveSession, AppState};
 
+/// Sentinel title for empty sessions — frontend localizes via i18n.
+pub const NEW_SESSION_TITLE: &str = "";
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     pub id: String,
     pub title: String,
     pub created_at: String,
+    /// File mtime (last JSONL append). Used to group 今日 vs 历史.
+    pub updated_at: String,
     pub path: String,
 }
 
@@ -21,6 +26,7 @@ pub struct SessionSummary {
 #[serde(rename_all = "camelCase")]
 pub struct LoadedSessionData {
     pub id: String,
+    pub title: String,
     pub messages: Vec<MessageData>,
     pub input_tokens: u32,
     pub output_tokens: u32,
@@ -31,6 +37,17 @@ pub struct LoadedSessionData {
 pub struct MessageData {
     pub role: String,
     pub content: Vec<ContentBlockData>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<UiFileChip>,
+    /// RFC3339. Omitted for historical messages that never got a stamp.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct UiFileChip {
+    pub name: String,
 }
 
 #[derive(Serialize)]
@@ -75,53 +92,73 @@ fn content_block_to_data(block: &hermes_core::ContentBlock) -> ContentBlockData 
             is_error: *is_error,
         },
         hermes_core::ContentBlock::Image { source } => ContentBlockData::Text {
-            text: format!("[image: {}]", source.media_type),
+            text: format!("[图片: {}]", source.media_type),
         },
     }
 }
 
+fn display_title(raw: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty() || t == "New Chat" {
+        NEW_SESSION_TITLE.into()
+    } else {
+        t.to_string()
+    }
+}
+
+fn user_message_for_ui(m: &hermes_core::Message) -> MessageData {
+    let text = hermes_core::visible_user_question(&m.content);
+    let names = hermes_core::upload_names_from_blocks(&m.content);
+    let mut content = Vec::new();
+    if !text.is_empty() {
+        content.push(ContentBlockData::Text { text });
+    }
+    MessageData {
+        role: "user".into(),
+        content,
+        files: names
+            .into_iter()
+            .map(|name| UiFileChip { name })
+            .collect(),
+        sent_at: m.sent_at.map(|t| t.to_rfc3339()),
+    }
+}
+
+fn file_updated_at(path: &std::path::Path, fallback: &str) -> String {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
 #[tauri::command]
 pub async fn list_sessions() -> Result<Vec<SessionSummary>, GuiError> {
-    let home = dirs::home_dir().ok_or_else(|| GuiError::Internal("no $HOME".into()))?;
-    let sessions_dir = home.join(".small-rust-hermes").join("sessions");
+    let sessions_dir = hermes_core::data_path("sessions");
     if !sessions_dir.exists() {
         return Ok(Vec::new());
     }
-    let mut entries: Vec<SessionSummary> = Vec::new();
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(&sessions_dir)
-        .map_err(|e| GuiError::Session(e.to_string()))?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|ext| ext == "jsonl"))
-        .collect();
-    paths.sort_by(|a, b| b.cmp(a));
-    paths.truncate(50);
 
+    let mut paths = hermes_store::list_sessions(&sessions_dir)
+        .map_err(|e| GuiError::Session(e.to_string()))?;
+    // Cap list size for UI responsiveness (newest first from list_sessions).
+    paths.truncate(200);
+
+    let mut entries: Vec<SessionSummary> = Vec::with_capacity(paths.len());
     for path in paths {
-        if let Ok(session) = hermes_store::read_session(&path) {
-            let title = session
-                .messages
-                .iter()
-                .find(|m| m.role == hermes_core::Role::User)
-                .and_then(|m| {
-                    m.content.iter().find_map(|b| match b {
-                        hermes_core::ContentBlock::Text { text } => Some(text.clone()),
-                        _ => None,
-                    })
-                })
-                .unwrap_or_else(|| "New Chat".into());
-            let title = if title.chars().count() > 60 {
-                let head: String = title.chars().take(57).collect();
-                format!("{}...", head)
-            } else {
-                title
-            };
-            entries.push(SessionSummary {
-                id: session.meta.id.clone(),
-                title,
-                created_at: session.meta.created_at.to_rfc3339(),
-                path: path.to_string_lossy().into_owned(),
-            });
+        match hermes_store::peek_session_list_entry(&path) {
+            Ok(peek) => {
+                entries.push(SessionSummary {
+                    id: peek.id,
+                    title: display_title(&peek.title),
+                    created_at: peek.created_at.clone(),
+                    updated_at: file_updated_at(&path, &peek.created_at),
+                    path: path.to_string_lossy().into_owned(),
+                });
+            }
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "skip broken session in list");
+            }
         }
     }
     Ok(entries)
@@ -129,8 +166,13 @@ pub async fn list_sessions() -> Result<Vec<SessionSummary>, GuiError> {
 
 #[tauri::command]
 pub async fn new_session(state: State<'_, AppState>) -> Result<SessionSummary, GuiError> {
-    let model = state.model().to_string();
-    let meta = SessionMeta::new(model, "anthropic".to_string());
+    let model = state.model();
+    let provider = state
+        .config
+        .read()
+        .map(|c| c.default_provider.clone())
+        .unwrap_or_else(|_| "anthropic".into());
+    let meta = SessionMeta::new(model, provider);
     let path = session_path_for(&meta).map_err(|e| GuiError::Session(e.to_string()))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| GuiError::Session(e.to_string()))?;
@@ -143,12 +185,7 @@ pub async fn new_session(state: State<'_, AppState>) -> Result<SessionSummary, G
     let id = meta.id.clone();
     let created_at = meta.created_at.to_rfc3339();
 
-    let session = Session {
-        meta,
-        messages: Vec::new(),
-        total_input_tokens: 0,
-        total_output_tokens: 0,
-    };
+    let session = Session::new(meta);
     state.sessions.lock().await.insert(
         id.clone(),
         ActiveSession {
@@ -160,8 +197,9 @@ pub async fn new_session(state: State<'_, AppState>) -> Result<SessionSummary, G
 
     Ok(SessionSummary {
         id,
-        title: "New Chat".into(),
-        created_at,
+        title: NEW_SESSION_TITLE.into(),
+        created_at: created_at.clone(),
+        updated_at: created_at,
         path: path.to_string_lossy().into_owned(),
     })
 }
@@ -171,24 +209,71 @@ pub async fn load_session(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<LoadedSessionData, GuiError> {
+    tracing::info!(%path, "load_session start");
     let path = PathBuf::from(&path);
-    let session = hermes_store::read_session(&path).map_err(|e| GuiError::Session(e.to_string()))?;
+    let session = hermes_store::read_session(&path).map_err(|e| {
+        tracing::error!(error = %e, path = %path.display(), "load_session read failed");
+        GuiError::Session(format!("无法打开会话：{e}。文件可能已损坏或被删除。"))
+    })?;
     let id = session.meta.id.clone();
 
     let messages: Vec<MessageData> = session
         .messages
         .iter()
-        .map(|m| MessageData {
-            role: match m.role {
-                hermes_core::Role::User => "user".into(),
-                hermes_core::Role::Assistant => "assistant".into(),
+        .map(|m| match m.role {
+            hermes_core::Role::User => {
+                let only_tool_results = !m.content.is_empty()
+                    && m.content.iter().all(|b| {
+                        matches!(b, hermes_core::ContentBlock::ToolResult { .. })
+                    });
+                if only_tool_results {
+                    MessageData {
+                        role: "user".into(),
+                        content: m.content.iter().map(content_block_to_data).collect(),
+                        files: Vec::new(),
+                        sent_at: m.sent_at.map(|t| t.to_rfc3339()),
+                    }
+                } else {
+                    user_message_for_ui(m)
+                }
+            }
+            hermes_core::Role::Assistant => MessageData {
+                role: "assistant".into(),
+                content: m.content.iter().map(content_block_to_data).collect(),
+                files: Vec::new(),
+                sent_at: None,
             },
-            content: m.content.iter().map(content_block_to_data).collect(),
         })
         .collect();
 
+    tracing::info!(
+        %id,
+        messages = messages.len(),
+        input_tokens = session.total_input_tokens,
+        output_tokens = session.total_output_tokens,
+        "load_session ok"
+    );
+
+    let shown_title = if session.title.trim().is_empty() {
+        let q = session
+            .messages
+            .iter()
+            .find(|m| m.role == hermes_core::Role::User)
+            .map(|m| {
+                hermes_core::title_from_question(
+                    &hermes_core::visible_user_question(&m.content),
+                    40,
+                )
+            })
+            .unwrap_or_default();
+        display_title(&q)
+    } else {
+        session.title.clone()
+    };
+
     let data = LoadedSessionData {
         id: id.clone(),
+        title: shown_title,
         messages,
         input_tokens: session.total_input_tokens,
         output_tokens: session.total_output_tokens,
@@ -209,10 +294,53 @@ pub async fn load_session(
 }
 
 #[tauri::command]
-pub async fn delete_session(path: String) -> Result<(), GuiError> {
+pub async fn delete_session(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), GuiError> {
     let path = PathBuf::from(&path);
+    {
+        let mut sessions = state.sessions.lock().await;
+        sessions.retain(|_, active| active.path != path);
+    }
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| GuiError::Session(e.to_string()))?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn rename_session(
+    state: State<'_, AppState>,
+    path: String,
+    title: String,
+) -> Result<String, GuiError> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err(GuiError::Session("名称不能为空".into()));
+    }
+    if title.chars().count() > 80 {
+        return Err(GuiError::Session("名称请控制在 80 字以内".into()));
+    }
+    let path = PathBuf::from(&path);
+    {
+        let mut sessions = state.sessions.lock().await;
+        if let Some(active) = sessions.values_mut().find(|a| a.path == path) {
+            active.session.title = title.clone();
+            active
+                .writer
+                .append(&SessionEvent::Title(title.clone()))
+                .map_err(|e| GuiError::Session(e.to_string()))?;
+            return Ok(title);
+        }
+    }
+    if !path.exists() {
+        return Err(GuiError::Session("会话不存在".into()));
+    }
+    let mut writer =
+        SessionWriter::open_append(&path).map_err(|e| GuiError::Session(e.to_string()))?;
+    writer
+        .append(&SessionEvent::Title(title.clone()))
+        .map_err(|e| GuiError::Session(e.to_string()))?;
+    Ok(title)
 }

@@ -15,6 +15,7 @@ use hermes_mcp::{McpConfig, McpToolHost, ServerSpec};
 use hermes_memory::{FsMemoryStore, LoadedMemory, MemoryStore};
 use hermes_reflect::SkillCandidate;
 use hermes_skills::{FsSkillStore, LoadedSkill, SkillStore};
+use hermes_templates::TemplateStore;
 use hermes_store::SessionWriter;
 use hermes_tools::{BuiltinToolHost, CompositeToolHost, ProposeContext, SearchBackend, WebToolsContext};
 use tokio::sync::Mutex;
@@ -35,6 +36,7 @@ pub struct AppState {
     pub host: Arc<dyn ToolHost>,
     pub config: Config,
     pub skill_store: Arc<FsSkillStore>,
+    pub template_store: Arc<dyn TemplateStore>,
     pub memory_store: FsMemoryStore,
     pub sessions: Sessions,
     pub cancel_tokens: CancelTokens,
@@ -61,24 +63,30 @@ impl AppState {
             .build_active_provider()
             .context("building provider")?;
 
-        let home = dirs::home_dir().context("resolving $HOME")?;
-        let base = home.join(".small-rust-hermes");
+        let base = hermes_core::data_root();
         let workspace_root = base.join("workspace");
         std::fs::create_dir_all(&workspace_root)?;
 
         let propose_messages: ProposeMessages = Arc::new(RwLock::new(Vec::new()));
         let propose_queue: ProposeQueue = Arc::new(std::sync::Mutex::new(Vec::new()));
         let propose_ctx = Arc::new(ProposeContext {
-            provider: provider.clone(),
+            provider: Arc::new(std::sync::RwLock::new(provider.clone())),
             messages: propose_messages.clone(),
             queue: propose_queue.clone(),
         });
 
         let skill_store: Arc<FsSkillStore> = Arc::new(FsSkillStore::new(base.join("skills"), None));
+        let template_store: Arc<dyn TemplateStore> = {
+            let store = hermes_templates::FsTemplateStore::new(base.join("templates"), None);
+            store.init_defaults().unwrap_or_else(|e| {
+                tracing::warn!("template init: {e}");
+            });
+            Arc::new(store)
+        };
         let memory_store = FsMemoryStore::new(base.join("memories"), None);
 
         let web_ctx = Arc::new(WebToolsContext {
-            extract_provider: provider.clone(),
+            extract_provider: Arc::new(std::sync::RwLock::new(provider.clone())),
             extract_model: config.web.extract_model.clone(),
             extract_max_tokens: 2048,
             search_backend: SearchBackend::parse(&config.web.search_backend),
@@ -90,6 +98,7 @@ impl AppState {
         let host = load_tool_host(
             &workspace_root,
             Some(skill_store.clone() as Arc<dyn SkillStore>),
+            Some(template_store.clone() as Arc<dyn TemplateStore>),
             Some(propose_ctx),
             Some(web_ctx),
         )
@@ -109,6 +118,7 @@ impl AppState {
             host,
             config,
             skill_store,
+            template_store,
             memory_store,
             sessions: Arc::new(Mutex::new(HashMap::new())),
             cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
@@ -145,6 +155,7 @@ impl AppState {
 async fn load_tool_host(
     workspace_root: &Path,
     skill_store: Option<Arc<dyn SkillStore>>,
+    template_store: Option<Arc<dyn TemplateStore>>,
     propose_ctx: Option<Arc<ProposeContext>>,
     web_ctx: Option<Arc<WebToolsContext>>,
 ) -> Result<Arc<dyn ToolHost>> {
@@ -157,6 +168,9 @@ async fn load_tool_host(
     }
     if let Some(ctx) = web_ctx {
         builtin = builtin.with_web_ctx(ctx);
+    }
+    if let Some(store) = template_store {
+        builtin = builtin.with_template_store(store);
     }
 
     let mut cfg = McpConfig::load_default().unwrap_or_else(|_| McpConfig {
@@ -200,11 +214,8 @@ fn rewrite_filesystem_servers(cfg: &mut McpConfig, workspace_root: &Path) {
 }
 
 pub fn session_path_for(meta: &SessionMeta) -> Result<PathBuf> {
-    let home = dirs::home_dir().context("resolving $HOME")?;
     let stamp = meta.created_at.format("%Y-%m-%dT%H-%M-%S");
     let short_id = &meta.id[..8.min(meta.id.len())];
-    Ok(home
-        .join(".small-rust-hermes")
-        .join("sessions")
+    Ok(hermes_core::data_path("sessions")
         .join(format!("{stamp}-{short_id}.jsonl")))
 }

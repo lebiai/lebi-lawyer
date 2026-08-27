@@ -1,0 +1,19 @@
+[package]
+name = "hermes-files"
+version.workspace = true
+edition.workspace = true
+description = "Workspace file management: list, search, copy, move, delete, preview"
+
+[dependencies]
+tokio = { workspace = true, features = ["fs"] }
+serde = { workspace = true, features = ["derive"] }
+chrono = { workspace = true, features = ["clock", "serde"] }
+mime_guess = "2"
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

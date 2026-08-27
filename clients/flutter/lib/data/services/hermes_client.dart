@@ -8,6 +8,8 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:hermes_app/data/models/chat_stream_event.dart';
 import 'package:hermes_app/data/models/health.dart';
 import 'package:hermes_app/data/models/session.dart';
+import 'package:hermes_app/data/models/file_entry.dart';
+import 'package:hermes_app/data/models/template.dart';
 import 'package:hermes_app/data/models/settings_models.dart';
 
 /// HTTP/WebSocket client for the `hermes-server` backend.
@@ -196,6 +198,105 @@ class HermesClient {
   /// Partial update; only non-null fields in [update] are written server-side.
   Future<void> updateConfig(Map<String, dynamic> update) async {
     await _dio.put<dynamic>('/api/v1/config', data: update);
+  }
+
+  // ===== file REST ==========================================================
+
+  Future<List<FileEntry>> listFiles({String path = ''}) async {
+    final r = await _dio.get<dynamic>(
+      '/api/v1/files/list',
+      queryParameters: {'path': path},
+    );
+    return (r.data as List)
+        .cast<Map<String, dynamic>>()
+        .map(FileEntry.fromJson)
+        .toList();
+  }
+
+  Future<FilePreview> previewFile(String path) async {
+    final r = await _dio.get<dynamic>(
+      '/api/v1/files/preview',
+      queryParameters: {'path': path},
+    );
+    return FilePreview.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  Future<void> moveFile(String source, String target) async {
+    await _dio.post<dynamic>('/api/v1/files/move', data: {
+      'source': source,
+      'target': target,
+    });
+  }
+
+  Future<void> copyFile(String source, String target) async {
+    await _dio.post<dynamic>('/api/v1/files/copy', data: {
+      'source': source,
+      'target': target,
+    });
+  }
+
+  Future<void> deleteFile(String path) async {
+    await _dio.post<dynamic>('/api/v1/files/delete', data: {
+      'path': path,
+    });
+  }
+
+  Future<void> mkdir(String path) async {
+    await _dio.post<dynamic>('/api/v1/files/mkdir', data: {
+      'path': path,
+    });
+  }
+
+  Future<List<SearchResult>> searchFiles(String keyword, {String? path}) async {
+    final params = <String, dynamic>{'keyword': keyword};
+    if (path != null) params['path'] = path;
+    final r = await _dio.get<dynamic>('/api/v1/files/search', queryParameters: params);
+    return (r.data as List)
+        .cast<Map<String, dynamic>>()
+        .map(SearchResult.fromJson)
+        .toList();
+  }
+
+  // ===== template REST ======================================================
+
+  Future<List<TemplateItem>> listTemplates({String? category, String? keyword}) async {
+    final params = <String, dynamic>{};
+    if (category != null) params['category'] = category;
+    if (keyword != null) params['keyword'] = keyword;
+    final r = await _dio.get<dynamic>('/api/v1/templates', queryParameters: params);
+    return (r.data as List)
+        .cast<Map<String, dynamic>>()
+        .map(TemplateItem.fromJson)
+        .toList();
+  }
+
+  Future<TemplateItem> getTemplate(String name) async {
+    final r = await _dio.get<dynamic>('/api/v1/templates/$name');
+    return TemplateItem.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  Future<void> createTemplate(TemplateItem template) async {
+    await _dio.post<dynamic>('/api/v1/templates', data: template.toJson());
+  }
+
+  Future<void> deleteTemplate(String name) async {
+    await _dio.delete<dynamic>('/api/v1/templates/$name');
+  }
+
+  Future<RenderResult> renderTemplate(String name, Map<String, String> values) async {
+    final r = await _dio.post<dynamic>(
+      '/api/v1/templates/$name/render',
+      data: {'values': values},
+    );
+    return RenderResult.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  Future<ExportResult> exportTemplateDocx(String name, Map<String, String> values) async {
+    final r = await _dio.post<dynamic>(
+      '/api/v1/templates/$name/export',
+      data: {'values': values},
+    );
+    return ExportResult.fromJson(r.data as Map<String, dynamic>);
   }
 }
 

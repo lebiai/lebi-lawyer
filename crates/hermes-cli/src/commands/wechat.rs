@@ -87,8 +87,7 @@ impl Channel for WxClient {
 
 /// Path where we persist the long-poll cursor between `wechat run` invocations.
 fn cursor_path() -> Result<PathBuf> {
-    let home = dirs::home_dir().context("resolving $HOME")?;
-    Ok(home.join(".small-rust-hermes").join("wechat-cursor.txt"))
+    Ok(hermes_core::data_path("wechat-cursor.txt"))
 }
 
 fn read_cursor() -> String {

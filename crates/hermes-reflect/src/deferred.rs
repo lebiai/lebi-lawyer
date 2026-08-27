@@ -20,8 +20,7 @@ pub enum DeferredCandidate {
 }
 
 fn default_path() -> Result<PathBuf> {
-    let home = dirs::home_dir().context("resolving $HOME")?;
-    Ok(home.join(".small-rust-hermes").join("deferred.jsonl"))
+    Ok(hermes_core::data_path("deferred.jsonl"))
 }
 
 /// Append a deferred candidate. Best-effort write.

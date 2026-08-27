@@ -122,12 +122,12 @@ pub async fn compact_session(
 
     let recent: Vec<Message> = session.messages[split_at..].to_vec();
     session.messages.clear();
-    session.messages.push(Message {
-        role: Role::User,
-        content: vec![ContentBlock::Text {
+    session.messages.push(Message::new(
+        Role::User,
+        vec![ContentBlock::Text {
             text: summary_text,
         }],
-    });
+    ));
     session.messages.extend(recent);
 
     Ok(split_at)

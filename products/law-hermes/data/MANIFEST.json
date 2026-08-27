@@ -1,0 +1,64 @@
+{
+  "pack_version": "v20260725",
+  "built_at": "2026-07-25T12:21:33.012558+00:00",
+  "counts": {
+    "laws_by_category": {
+      "law": 349,
+      "interpretation": 561,
+      "regulation": 2
+    },
+    "laws_total": 912,
+    "articles_total": 30409,
+    "relations_has_article": 30409,
+    "relations_cites_law": 1270,
+    "cites_unresolved": 452,
+    "extract_errors": 0
+  },
+  "coverage": {
+    "mean": 1.0,
+    "min": 1.0,
+    "low_coverage_count": 0,
+    "low_coverage_examples": []
+  },
+  "errors": [],
+  "samples": {
+    "fts_违约责任": [
+      {
+        "law": "中华人民共和国农村土地承包法",
+        "article": "第二十二条",
+        "snippet": "第二十二条　发包方应当与承包方签订书面承包合同。\n承包合同一般包括以下条款：\n（一）发包方、承包方的名称，发包方负责人和承包方代表的姓名、住所；\n（二）承包土地"
+      },
+      {
+        "law": "中华人民共和国农村土地承包法",
+        "article": "第四十条",
+        "snippet": "第四十条　土地经营权流转，当事人双方应当签订书面流转合同。\n土地经营权流转合同一般包括以下条款：\n（一）双方当事人的姓名、住所；\n（二）流转土地的名称、坐落、面"
+      },
+      {
+        "law": "中华人民共和国民法典",
+        "article": "第四百七十条",
+        "snippet": "第四百七十条　合同的内容由当事人约定，一般包括下列条款：\n（一）当事人的姓名或者名称和住所；\n（二）标的；\n（三）数量；\n（四）质量；\n（五）价款或者报酬；\n（"
+      }
+    ],
+    "公司法_第一条": {
+      "label": "第一条",
+      "start": "第一条　为了规范公司的组织和行为，保护公司、股东、职工和债权人的合法权益，完善中国特色现代企业制度，弘扬企业家精神，维护社会经济秩序，促进社会主义市场经济的发展，根据宪法，制定本法。"
+    },
+    "民法典_577候选": [
+      {
+        "label": "第五百七十七条",
+        "len": 62
+      }
+    ]
+  },
+  "relations": {},
+  "db_path": "/Users/aodun/Documents/codeINDEx/code/small-rust-hermes/products/law-hermes/data/law-corpus.sqlite",
+  "db_size_bytes": 71847936,
+  "gates": {
+    "R1_coverage_mean_ge_0.99": true,
+    "R1_no_empty_success": true,
+    "R2_db_built": true,
+    "R3_has_article_edges": true,
+    "R3_has_some_cites": true
+  },
+  "gates_pass": true
+}

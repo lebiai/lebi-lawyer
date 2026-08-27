@@ -29,8 +29,9 @@ fn default_limit() -> usize {
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "web_search".into(),
-        description: "Search the web for current information. Returns titles, URLs, and snippets \
+        description: "Search the public web. Returns titles, URLs, and snippets \
             (and, on some backends, a synthesised answer). \
+            Results are **unverified** — cite as 【网页·未核验】; never treat as case facts or official statutes. \
             Always search first before fetching — the snippet or answer is often enough, so \
             you may not need web_fetch at all. If you do, fetch at most 1–2 of the returned URLs. \
             Do not construct deep-link URLs yourself; use the URLs returned by this tool."
@@ -77,21 +78,39 @@ pub async fn run(
         Ok(content) if !content.trim().is_empty() => {
             web_cache::put(cache_key, content.clone());
             Ok(ToolCallOutcome {
-                content,
+                content: crate::web::mark_unverified(content),
                 is_error: false,
             })
         }
         Ok(_) => Ok(ToolCallOutcome {
             content: format!(
-                "No results for: \"{}\". Try rephrasing the query or using different keywords.",
+                "未找到与「{}」相关的公开网页结果。可换关键词重试，或基于用户已提供材料继续分析，不必重复搜索。",
                 a.query
             ),
-            is_error: true,
+            // Soft miss — not a hard failure for the lawyer UI.
+            is_error: false,
         }),
-        Err(e) => Ok(ToolCallOutcome {
-            content: format!("web_search error: {e}"),
-            is_error: true,
-        }),
+        Err(e) => {
+            let msg = e.to_string();
+            let friendly = if msg.contains("429") || msg.to_ascii_lowercase().contains("rate") {
+                format!(
+                    "联网搜索暂时不可用（请求过于频繁被限流）。请不要再次调用 web_search。\
+                     请改用用户已上传文件、对话内容或 knowledge_search；若必须检索，稍后再试或在设置中配置 Tavily/Brave API Key。\n\
+                     查询：{}",
+                    a.query
+                )
+            } else {
+                format!(
+                    "联网搜索失败，请勿连续重试。请基于已有材料继续，或稍后再试。\n原因：{msg}\n查询：{}",
+                    a.query
+                )
+            };
+            Ok(ToolCallOutcome {
+                content: friendly,
+                // Rate-limit / soft network issues should not flood the UI with red "errors".
+                is_error: false,
+            })
+        }
     }
 }
 

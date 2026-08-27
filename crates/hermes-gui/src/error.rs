@@ -31,3 +31,10 @@ impl From<anyhow::Error> for GuiError {
         Self::Internal(e.to_string())
     }
 }
+
+/// Decode a standard-base64 string (no data: prefix).
+pub fn base64_decode(data: &str) -> Result<Vec<u8>, GuiError> {
+    use base64::Engine;
+    let engine = base64::engine::general_purpose::STANDARD;
+    engine.decode(data).map_err(|e| GuiError::Internal(format!("base64 decode: {e}")))
+}

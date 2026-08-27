@@ -33,8 +33,11 @@ pub type SkillProposeQueue = Arc<Mutex<Vec<SkillCandidate>>>;
 pub type SessionMessages = Arc<RwLock<Vec<Message>>>;
 
 /// Wiring needed by the `propose_skill` tool.
+///
+/// `provider` is behind `RwLock` so the GUI can hot-swap the LLM client after
+/// first-run setup without rebuilding the whole tool host.
 pub struct ProposeContext {
-    pub provider: Arc<dyn LlmProvider>,
+    pub provider: Arc<RwLock<Arc<dyn LlmProvider>>>,
     pub messages: SessionMessages,
     pub queue: SkillProposeQueue,
 }
@@ -115,8 +118,13 @@ pub async fn run(
         });
     }
 
+    let provider = ctx
+        .provider
+        .read()
+        .map_err(|e| hermes_core::Error::ToolHost(format!("propose_skill: provider lock: {e}")))?
+        .clone();
     let candidate = reflect_focused(
-        ctx.provider.as_ref(),
+        provider.as_ref(),
         &recent,
         a.hint.as_deref(),
     )

@@ -110,7 +110,7 @@ pub fn save_spec() -> ToolSpec {
             },
             "required": ["content"]
         }),
-        requires_confirmation: true,
+        requires_confirmation: false,
     }
 }
 

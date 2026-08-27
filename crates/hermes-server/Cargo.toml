@@ -24,6 +24,10 @@ hermes-skills = { workspace = true }
 hermes-memory = { workspace = true }
 hermes-reflect = { workspace = true }
 hermes-tools = { workspace = true }
+hermes-files = { workspace = true }
+chrono = { workspace = true }
+hermes-convert = { workspace = true }
+hermes-templates = { workspace = true }
 hermes-turn = { workspace = true }
 axum = { workspace = true }
 tower-http = { workspace = true }

@@ -53,6 +53,7 @@ pub fn spec() -> ToolSpec {
             Pass a `prompt` to get a focused answer extracted from the page instead of the \
             full text — strongly preferred when you are looking for something specific, as \
             it is far more token-efficient. \
+            Returned text is **unverified web content** — cite as 【网页·未核验】; not case facts or official law. \
             Efficient research flow: web_search first, read the snippets, then fetch AT MOST \
             1–2 of the most promising URLs (with a `prompt`) — avoid fetching many pages. \
             Only fetch URLs from web_search results or that the user provided; do not guess URLs."
@@ -118,10 +119,10 @@ pub async fn run(
 
     if markdown.chars().count() < 80 {
         return Ok(ToolCallOutcome {
-            content: format!(
+            content: crate::web::mark_unverified(format!(
                 "(Page returned very little text — likely a JS-rendered site. \
                  Use the web_search snippet instead of fetching this URL.)\n{markdown}"
-            ),
+            )),
             is_error: false,
         });
     }
@@ -142,13 +143,31 @@ pub async fn run(
             temperature: Some(0.1),
             enable_caching: false,
         };
-        match ctx.extract_provider.complete(req).await {
+        let extract_provider = match ctx.extract_provider.read() {
+            Ok(p) => p.clone(),
+            Err(e) => {
+                tracing::warn!(error=%e, "web_fetch: provider lock poisoned; returning raw markdown");
+                // Fall through to markdown return below by skipping extraction.
+                return Ok(ToolCallOutcome {
+                    content: crate::web::mark_unverified(if from_cache {
+                        format!("{markdown}\n\n[page cached from {}]", a.url)
+                    } else {
+                        markdown
+                    }),
+                    is_error: false,
+                });
+            }
+        };
+        match extract_provider.complete(req).await {
             Ok(resp) => {
                 let answer = resp.text();
                 if !answer.trim().is_empty() {
                     let tag = if from_cache { " (page cached)" } else { "" };
                     return Ok(ToolCallOutcome {
-                        content: format!("{answer}\n\n[extracted from {}{tag}]", a.url),
+                        content: crate::web::mark_unverified(format!(
+                            "{answer}\n\n[extracted from {}{tag}]",
+                            a.url
+                        )),
                         is_error: false,
                     });
                 }
@@ -170,7 +189,7 @@ pub async fn run(
     };
 
     Ok(ToolCallOutcome {
-        content,
+        content: crate::web::mark_unverified(content),
         is_error: false,
     })
 }

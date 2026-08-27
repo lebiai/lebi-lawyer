@@ -33,6 +33,8 @@ pub enum ChatStreamEvent {
         output_tokens: u32,
     },
     #[serde(rename_all = "camelCase")]
+    FileUnread { name: String, hint: String },
+    #[serde(rename_all = "camelCase")]
     Error { message: String },
     #[serde(rename_all = "camelCase")]
     SkillCandidateProposed {

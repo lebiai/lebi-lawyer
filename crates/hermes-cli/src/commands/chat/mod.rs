@@ -65,7 +65,7 @@ pub async fn run(
     let propose_queue: Arc<Mutex<Vec<hermes_reflect::SkillCandidate>>> =
         Arc::new(Mutex::new(Vec::new()));
     let propose_ctx = Arc::new(ProposeContext {
-        provider: provider.clone(),
+        provider: Arc::new(std::sync::RwLock::new(provider.clone())),
         messages: propose_messages.clone(),
         queue: propose_queue.clone(),
     });

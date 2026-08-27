@@ -344,10 +344,7 @@ fn resolve_resume(explicit: Option<PathBuf>, last: bool) -> Result<Option<PathBu
         return Ok(Some(p));
     }
     if last {
-        let dir = dirs::home_dir()
-            .ok_or_else(|| anyhow!("could not resolve $HOME"))?
-            .join(".small-rust-hermes")
-            .join("sessions");
+        let dir = hermes_core::data_path("sessions");
         let mut sessions = hermes_store::list_sessions(&dir)
             .map_err(|e| anyhow!("listing sessions: {e}"))?;
         if let Some(p) = sessions.drain(..).next() {

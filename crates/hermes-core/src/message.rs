@@ -13,21 +13,30 @@ pub enum Role {
 pub struct Message {
     pub role: Role,
     pub content: Vec<ContentBlock>,
+    /// Display-only. Never serialized (JSONL uses [`crate::SessionEvent::UserSentAt`];
+    /// Anthropic/OpenAI wire types must not see this field).
+    #[serde(default, skip)]
+    pub sent_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl Message {
-    pub fn user_text(text: impl Into<String>) -> Self {
+    pub fn new(role: Role, content: Vec<ContentBlock>) -> Self {
         Self {
-            role: Role::User,
-            content: vec![ContentBlock::Text { text: text.into() }],
+            role,
+            content,
+            sent_at: None,
         }
     }
 
+    pub fn user_text(text: impl Into<String>) -> Self {
+        Self::new(Role::User, vec![ContentBlock::Text { text: text.into() }])
+    }
+
     pub fn assistant_text(text: impl Into<String>) -> Self {
-        Self {
-            role: Role::Assistant,
-            content: vec![ContentBlock::Text { text: text.into() }],
-        }
+        Self::new(
+            Role::Assistant,
+            vec![ContentBlock::Text { text: text.into() }],
+        )
     }
 }
 

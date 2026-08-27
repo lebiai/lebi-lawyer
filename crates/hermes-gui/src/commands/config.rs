@@ -24,10 +24,14 @@ pub struct ConfigView {
     pub permissions_deny: Vec<String>,
     pub workspace_root: String,
     pub ui_language: String,
+    /// True when the active provider has no API key — show first-run wizard.
+    pub needs_setup: bool,
 }
 
 fn mask_key(key: &str) -> String {
-    if key.len() <= 8 {
+    if key.trim().is_empty() {
+        "(未设置)".into()
+    } else if key.len() <= 8 {
         "****".into()
     } else {
         format!("{}...{}", &key[..4], &key[key.len() - 4..])
@@ -36,8 +40,13 @@ fn mask_key(key: &str) -> String {
 
 #[tauri::command]
 pub fn get_config(state: State<'_, AppState>) -> Result<ConfigView, GuiError> {
-    let cfg = &state.config;
-    let prov = cfg.active_provider().map_err(|e| GuiError::Config(e.to_string()))?;
+    let cfg = state
+        .config
+        .read()
+        .map_err(|e| GuiError::Config(format!("config lock: {e}")))?;
+    let prov = cfg
+        .active_provider()
+        .map_err(|e| GuiError::Config(e.to_string()))?;
     Ok(ConfigView {
         default_provider: cfg.default_provider.clone(),
         model: prov.model.clone(),
@@ -51,6 +60,7 @@ pub fn get_config(state: State<'_, AppState>) -> Result<ConfigView, GuiError> {
         permissions_deny: cfg.permissions.deny.clone(),
         workspace_root: cfg.workspace.root.to_string_lossy().into_owned(),
         ui_language: cfg.ui.language.clone(),
+        needs_setup: prov.api_key.trim().is_empty(),
     })
 }
 
@@ -60,8 +70,7 @@ pub struct ConfigUpdate {
     pub model: Option<String>,
     pub max_tokens: Option<u32>,
     pub base_url: Option<String>,
-    /// Only written when `Some(...)` and non-empty; otherwise the existing
-    /// on-disk value is preserved (UI shows a masked placeholder).
+    /// `None` = keep existing. `Some("")` = delete. `Some(non-empty)` = replace.
     pub api_key: Option<String>,
     pub reflect_min_turns: Option<usize>,
     pub reflect_auto_accept_memories: Option<bool>,
@@ -69,6 +78,7 @@ pub struct ConfigUpdate {
     pub permissions_allow: Option<Vec<String>>,
     pub permissions_deny: Option<Vec<String>>,
     pub ui_language: Option<String>,
+    pub default_provider: Option<String>,
 }
 
 #[tauri::command]
@@ -76,6 +86,85 @@ pub fn update_config(
     state: State<'_, AppState>,
     update: ConfigUpdate,
 ) -> Result<(), GuiError> {
+    apply_config_update(&state, update)?;
+    // Hot-reload so API key / model changes take effect without restart.
+    state
+        .reload_provider_from_disk()
+        .map_err(|e| GuiError::Config(e.to_string()))?;
+    Ok(())
+}
+
+/// First-run wizard: set API key (+ optional provider/model/base URL) and
+/// reload the in-memory provider so chat works immediately.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupRequest {
+    pub api_key: String,
+    pub default_provider: Option<String>,
+    pub model: Option<String>,
+    pub base_url: Option<String>,
+    pub ui_language: Option<String>,
+}
+
+#[tauri::command]
+pub fn complete_setup(
+    state: State<'_, AppState>,
+    setup: SetupRequest,
+) -> Result<ConfigView, GuiError> {
+    let key = setup.api_key.trim();
+    if key.is_empty() {
+        return Err(GuiError::Config("API Key 不能为空".into()));
+    }
+
+    apply_config_update(
+        &state,
+        ConfigUpdate {
+            model: setup.model,
+            max_tokens: None,
+            base_url: setup.base_url,
+            api_key: Some(key.to_string()),
+            reflect_min_turns: None,
+            reflect_auto_accept_memories: None,
+            context_model_limit: None,
+            permissions_allow: None,
+            permissions_deny: None,
+            ui_language: setup.ui_language.or_else(|| Some("zh-CN".into())),
+            default_provider: setup.default_provider,
+        },
+    )?;
+
+    state
+        .reload_provider_from_disk()
+        .map_err(|e| GuiError::Config(e.to_string()))?;
+
+    get_config(state)
+}
+
+#[tauri::command]
+pub fn clear_api_key(state: State<'_, AppState>) -> Result<ConfigView, GuiError> {
+    apply_config_update(
+        &state,
+        ConfigUpdate {
+            model: None,
+            max_tokens: None,
+            base_url: None,
+            api_key: Some(String::new()),
+            reflect_min_turns: None,
+            reflect_auto_accept_memories: None,
+            context_model_limit: None,
+            permissions_allow: None,
+            permissions_deny: None,
+            ui_language: None,
+            default_provider: None,
+        },
+    )?;
+    state
+        .reload_provider_from_disk()
+        .map_err(|e| GuiError::Config(e.to_string()))?;
+    get_config(state)
+}
+
+fn apply_config_update(state: &AppState, update: ConfigUpdate) -> Result<(), GuiError> {
     let path = Config::default_path().map_err(|e| GuiError::Config(e.to_string()))?;
     let raw = std::fs::read_to_string(&path)
         .map_err(|e| GuiError::Config(format!("reading {}: {e}", path.display())))?;
@@ -83,7 +172,28 @@ pub fn update_config(
         .parse()
         .map_err(|e: toml_edit::TomlError| GuiError::Config(format!("parsing config.toml: {e}")))?;
 
-    let active = state.config.default_provider.clone();
+    if let Some(provider_name) = update.default_provider.as_ref() {
+        let name = provider_name.trim();
+        if name != "anthropic" && name != "openai" {
+            return Err(GuiError::Config(format!(
+                "unsupported provider: {name}. Expected anthropic or openai"
+            )));
+        }
+        doc["default_provider"] = value(name);
+    }
+
+    let active = {
+        let cfg = state
+            .config
+            .read()
+            .map_err(|e| GuiError::Config(format!("config lock: {e}")))?;
+        update
+            .default_provider
+            .as_ref()
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|| cfg.default_provider.clone())
+    };
+
     {
         let provider_table = ensure_table(doc.as_table_mut(), "providers");
         let provider_entry = ensure_table(provider_table, &active);
@@ -95,12 +205,13 @@ pub fn update_config(
             provider_entry["max_tokens"] = value(max_tokens as i64);
         }
         if let Some(base_url) = update.base_url {
-            provider_entry["base_url"] = value(base_url);
+            if !base_url.trim().is_empty() {
+                provider_entry["base_url"] = value(base_url);
+            }
         }
         if let Some(api_key) = update.api_key {
-            if !api_key.trim().is_empty() {
-                provider_entry["api_key"] = value(api_key);
-            }
+            // Empty string = delete. Non-empty = replace.
+            provider_entry["api_key"] = value(api_key.trim());
         }
     }
 
@@ -135,8 +246,7 @@ pub fn update_config(
         ui["language"] = value(lang);
     }
 
-    write_atomically_600(&path, doc.to_string().as_bytes())?;
-    Ok(())
+    write_atomically_600(&path, doc.to_string().as_bytes())
 }
 
 fn ensure_table<'a>(parent: &'a mut Table, key: &str) -> &'a mut Table {

@@ -8,6 +8,7 @@ authors.workspace = true
 description = "Feishu (Lark) long-connection protocol client for Hermes agents"
 
 [dependencies]
+hermes-core = { workspace = true }
 tokio = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }

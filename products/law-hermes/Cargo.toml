@@ -1,0 +1,31 @@
+[package]
+name = "law-hermes"
+version = "0.1.0"
+edition = "2021"
+description = "乐彼AI-超级律师 (LEBI-superlawyer) industry skill pack"
+
+[[bin]]
+name = "law-hermes"
+path = "src/main.rs"
+
+[dependencies]
+hermes-core = { path = "../../crates/hermes-core" }
+hermes-llm = { path = "../../crates/hermes-llm" }
+hermes-tools = { path = "../../crates/hermes-tools" }
+hermes-skills = { path = "../../crates/hermes-skills" }
+hermes-store = { path = "../../crates/hermes-store" }
+hermes-memory = { path = "../../crates/hermes-memory" }
+hermes-reflect = { path = "../../crates/hermes-reflect" }
+hermes-turn = { path = "../../crates/hermes-turn" }
+hermes-mcp = { path = "../../crates/hermes-mcp" }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = "0.9"
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+dirs = { workspace = true }
+chrono = { workspace = true }
+clap = { version = "4", features = ["derive"] }
+futures = { workspace = true }

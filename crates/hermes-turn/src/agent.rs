@@ -230,6 +230,7 @@ where
         // Context compaction between turns.
         let mut session = Session {
             meta: SessionMeta::new(&turn_config.model, "agent"),
+            title: String::new(),
             messages: messages.clone(),
             total_input_tokens: 0,
             total_output_tokens: 0,

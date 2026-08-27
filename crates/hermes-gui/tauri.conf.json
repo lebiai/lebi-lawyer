@@ -1,39 +1,81 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-cli/schema.json",
-  "productName": "Hermes",
-  "version": "0.1.1",
-  "identifier": "com.hermes.desktop",
+  "productName": "乐彼AI-超级律师",
+  "mainBinaryName": "乐彼AI-超级律师",
+  "version": "1.0.0",
+  "identifier": "com.lebi.superlawyer",
   "build": {
     "frontendDist": "./ui/dist",
-    "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "",
-    "beforeBuildCommand": ""
+    "beforeBuildCommand": {
+      "script": "npm run build",
+      "cwd": "ui"
+    }
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
-        "title": "Hermes",
+        "label": "main",
+        "title": "乐彼AI-超级律师",
         "width": 1200,
         "height": 800,
         "minWidth": 800,
         "minHeight": 600,
         "resizable": true,
-        "decorations": true
+        "decorations": true,
+        "visible": true,
+        "focus": true,
+        "center": true,
+        "backgroundColor": "#f8fafc"
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "dangerousDisableAssetCspModification": true
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
+    "targets": [
+      "dmg",
+      "app",
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "../../products/law-hermes/data/law-corpus.sqlite": "law-corpus.sqlite",
+      "../../products/law-hermes/data/MANIFEST.json": "law-corpus-MANIFEST.json"
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "hardenedRuntime": true,
+      "dmg": {
+        "appPosition": {
+          "x": 180,
+          "y": 170
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 170
+        },
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        }
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "shortDescription": "乐彼AI-超级律师：执业律师的工作搭子",
+    "longDescription": "LEBI-superlawyer。执业律师的工作搭子，帮助完成日常工作。预装合同审查、裁判文书分析、法律备忘录、法规库等；文件本机处理，开箱即用。"
   }
 }

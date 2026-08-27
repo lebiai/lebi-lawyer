@@ -1,7 +1,17 @@
 pub mod chat;
 pub mod config;
+pub mod license;
+pub mod update;
+pub mod export;
+pub mod files;
+pub mod file_templates;
+pub mod templates;
 pub mod mcp;
 pub mod memory;
 pub mod reflect;
 pub mod session;
 pub mod skills;
+pub mod knowledge;
+pub mod work_persist;
+pub mod experience_ammo;
+pub mod statute;

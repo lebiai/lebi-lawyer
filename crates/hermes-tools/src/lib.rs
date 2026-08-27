@@ -23,14 +23,32 @@ pub mod web_cache;
 pub mod web_fetch;
 pub mod web_search;
 pub mod write;
+pub mod convert;
+pub mod knowledge;
+pub mod statute;
+pub mod doc_find;
+pub mod doc_list;
+pub mod file_list;
+pub mod file_ops;
+pub mod file_preview;
+pub mod file_search;
+pub mod file_tree;
+pub mod template_create;
+pub mod template_delete;
+pub mod template_get;
+pub mod template_list;
+pub mod template_render;
+pub mod user_file_template;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use hermes_core::{Error, Result, ToolCallOutcome, ToolHost, ToolSpec};
+use hermes_law_corpus::LawCorpus;
 use hermes_memory::MemoryStore;
 use hermes_skills::SkillStore;
+use hermes_templates::TemplateStore;
 
 pub use skill_propose::{ProposeContext, SessionMessages, SkillProposeQueue};
 pub use subagent::SubagentContext;
@@ -42,6 +60,10 @@ pub struct BuiltinToolHost {
     workspace: PathBuf,
     memory_store: Option<Arc<dyn MemoryStore>>,
     skill_store: Option<Arc<dyn SkillStore>>,
+    template_store: Option<Arc<dyn TemplateStore>>,
+    knowledge_db: Option<Arc<Mutex<rusqlite::Connection>>>,
+    /// Preinstalled national law corpus (法规库). Read-only; separate from knowledge_db.
+    law_corpus: Option<Arc<LawCorpus>>,
     propose_ctx: Option<Arc<ProposeContext>>,
     subagent_ctx: Option<Arc<SubagentContext>>,
     web_ctx: Option<Arc<WebToolsContext>>,
@@ -54,13 +76,26 @@ impl BuiltinToolHost {
     pub fn new(workspace: PathBuf) -> Self {
         Self {
             workspace,
+            knowledge_db: None,
+            law_corpus: None,
             memory_store: None,
             skill_store: None,
+            template_store: None,
             propose_ctx: None,
             subagent_ctx: None,
             web_ctx: None,
             todos: todo::TodoStore::default(),
         }
+    }
+
+    pub fn with_knowledge_db(mut self, db: Arc<Mutex<rusqlite::Connection>>) -> Self {
+        self.knowledge_db = Some(db);
+        self
+    }
+
+    pub fn with_law_corpus(mut self, corpus: Arc<LawCorpus>) -> Self {
+        self.law_corpus = Some(corpus);
+        self
     }
 
     pub fn with_memory_store(mut self, store: Arc<dyn MemoryStore>) -> Self {
@@ -88,9 +123,15 @@ impl BuiltinToolHost {
         self
     }
 
+    pub fn with_template_store(mut self, store: Arc<dyn TemplateStore>) -> Self {
+        self.template_store = Some(store);
+        self
+    }
+
     pub fn handles(&self, name: &str) -> bool {
         BASIC_TOOLS.contains(&name)
             || todo::handles(name)
+            || file_ops::handles(name)
             || matches!(
                 name,
                 "think"
@@ -110,7 +151,29 @@ impl BuiltinToolHost {
                     | "skill_delete"
                     | "propose_skill"
                     | "subagent"
+                    | "convert"
+                    | "doc_find"
+                    | "doc_list"
+                    | "knowledge_search"
+                    | "knowledge_save"
+                    | "knowledge_relate"
+                    | "statute_search"
+                    | "statute_get"
+                    | "file_list"
+                    | "file_tree"
+                    | "file_search"
+                    | "file_preview"
+                    | "template_list"
+                    | "template_get"
+                    | "template_create"
+                    | "template_render"
+                    | "template_delete"
+                    | "file_template_list"
+                    | "file_template_get"
+                    | "file_template_import"
+                    | "file_template_render"
             )
+            || user_file_template::handles(name)
     }
 }
 
@@ -130,6 +193,23 @@ impl ToolHost for BuiltinToolHost {
             think::spec(),
         ];
         tools.extend(todo::specs());
+        tools.push(file_list::spec());
+        tools.push(file_tree::spec());
+        tools.push(file_search::spec());
+        tools.push(file_preview::spec());
+        tools.extend(file_ops::specs());
+        if self.template_store.is_some() {
+            tools.push(template_list::spec());
+            tools.push(template_get::spec());
+            tools.push(template_create::spec());
+            tools.push(template_render::spec());
+            tools.push(template_delete::spec());
+        }
+        // User Word/Excel 模板库 — always available (local store, not MD templates)
+        tools.push(user_file_template::list_spec());
+        tools.push(user_file_template::get_spec());
+        tools.push(user_file_template::import_spec());
+        tools.push(user_file_template::render_spec());
         if self.memory_store.is_some() {
             tools.push(memory::spec());
             tools.push(memory::save_spec());
@@ -151,6 +231,18 @@ impl ToolHost for BuiltinToolHost {
         }
         if self.subagent_ctx.is_some() {
             tools.push(subagent::spec());
+        }
+        tools.push(convert::spec());
+        tools.push(doc_list::spec());
+        tools.push(doc_find::spec());
+        if self.knowledge_db.is_some() {
+            tools.push(knowledge::search_spec());
+            tools.push(knowledge::save_spec());
+            tools.push(knowledge::relate_spec());
+        }
+        if self.law_corpus.is_some() {
+            tools.push(statute::search_spec());
+            tools.push(statute::get_spec());
         }
         Ok(tools)
     }
@@ -252,6 +344,78 @@ impl ToolHost for BuiltinToolHost {
                 subagent::run(ctx, args).await
             }
             n if todo::handles(n) => todo::run(&self.todos, &self.workspace, n, args).await,
+            n if file_ops::handles(n) => file_ops::run(&self.workspace, n, args).await,
+            "file_list" => file_list::run(&self.workspace, args).await,
+            "file_tree" => file_tree::run(&self.workspace, args).await,
+            "file_search" => file_search::run(&self.workspace, args).await,
+            "file_preview" => file_preview::run(&self.workspace, args).await,
+            "template_list" => {
+                let store = self.template_store.as_ref().ok_or_else(|| {
+                    Error::ToolHost("template_list: no template store configured".into())
+                })?;
+                template_list::run(store, args).await
+            }
+            "template_get" => {
+                let store = self.template_store.as_ref().ok_or_else(|| {
+                    Error::ToolHost("template_get: no template store configured".into())
+                })?;
+                template_get::run(store, args).await
+            }
+            "template_create" => {
+                let store = self.template_store.as_ref().ok_or_else(|| {
+                    Error::ToolHost("template_create: no template store configured".into())
+                })?;
+                template_create::run(store, args).await
+            }
+            "template_render" => {
+                let store = self.template_store.as_ref().ok_or_else(|| {
+                    Error::ToolHost("template_render: no template store configured".into())
+                })?;
+                template_render::run(store, args).await
+            }
+            "template_delete" => {
+                let store = self.template_store.as_ref().ok_or_else(|| {
+                    Error::ToolHost("template_delete: no template store configured".into())
+                })?;
+                template_delete::run(store, args).await
+            }
+            n if user_file_template::handles(n) => {
+                let store = user_file_template::FileTemplateStore::standard()?;
+                user_file_template::run(&self.workspace, &store, n, args).await
+            }
+            "knowledge_search" => {
+                let db = self.knowledge_db.as_ref().ok_or_else(|| {
+                    Error::ToolHost("knowledge_search: no knowledge db configured".into())
+                })?;
+                knowledge::search_run(db, args).await
+            }
+            "knowledge_save" => {
+                let db = self.knowledge_db.as_ref().ok_or_else(|| {
+                    Error::ToolHost("knowledge_save: no knowledge db configured".into())
+                })?;
+                knowledge::save_run(db, args).await
+            }
+            "knowledge_relate" => {
+                let db = self.knowledge_db.as_ref().ok_or_else(|| {
+                    Error::ToolHost("knowledge_relate: no knowledge db configured".into())
+                })?;
+                knowledge::relate_run(db, args).await
+            }
+            "statute_search" => {
+                let corpus = self.law_corpus.as_ref().ok_or_else(|| {
+                    Error::ToolHost("statute_search: 法规库未加载".into())
+                })?;
+                statute::search_run(corpus, args).await
+            }
+            "statute_get" => {
+                let corpus = self.law_corpus.as_ref().ok_or_else(|| {
+                    Error::ToolHost("statute_get: 法规库未加载".into())
+                })?;
+                statute::get_run(corpus, args).await
+            }
+            "convert" => convert::run(&self.workspace, args).await,
+            "doc_list" => doc_list::run(&self.workspace, args).await,
+            "doc_find" => doc_find::run(&self.workspace, args).await,
             _ => Err(Error::ToolHost(format!("unknown built-in tool: {name}"))),
         }
     }

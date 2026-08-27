@@ -60,6 +60,12 @@ pub trait SkillStore: Send + Sync {
     /// Used by multi-file install paths that need to write extra files
     /// alongside `SKILL.md`.
     fn skill_dir(&self, scope: Scope, name: &str) -> Result<PathBuf>;
+
+    /// Sync skills from a source directory to the user root.
+    /// Copies SKILL.md files from source into `~/.small-rust-hermes/skills/`
+    /// if the source file is newer or the user copy doesn't exist.
+    /// Returns the number of skills synced.
+    fn sync_from_source(&self, source_dir: &Path) -> Result<usize>;
 }
 
 /// Filesystem implementation backed by two scope roots.
@@ -210,6 +216,73 @@ impl SkillStore for FsSkillStore {
         })?;
         Ok(root.join(name))
     }
+
+    fn sync_from_source(&self, source_dir: &Path) -> Result<usize> {
+        if !source_dir.exists() {
+            return Ok(0);
+        }
+
+        let mut count = 0;
+        for entry in std::fs::read_dir(source_dir).map_err(|e| SkillStoreError::Io {
+            path: source_dir.to_path_buf(),
+            source: e,
+        })? {
+            let entry = entry.map_err(|e| SkillStoreError::Io {
+                path: source_dir.to_path_buf(),
+                source: e,
+            })?;
+            let dir_path = entry.path();
+            if !dir_path.is_dir() {
+                continue;
+            }
+
+            let name = match dir_path.file_name().and_then(|n| n.to_str()) {
+                Some(n) => n.to_string(),
+                None => continue,
+            };
+
+            if validate_name(&name).is_err() {
+                continue;
+            }
+
+            let source_md = dir_path.join("SKILL.md");
+            if !source_md.exists() {
+                continue;
+            }
+
+            let target_dir = self.user_root.join(&name);
+            let target_md = target_dir.join("SKILL.md");
+
+            let needs_copy = if !target_md.exists() {
+                true
+            } else {
+                let src_modified = std::fs::metadata(&source_md)
+                    .and_then(|m| m.modified())
+                    .ok();
+                let tgt_modified = std::fs::metadata(&target_md)
+                    .and_then(|m| m.modified())
+                    .ok();
+                match (src_modified, tgt_modified) {
+                    (Some(src), Some(tgt)) => src > tgt,
+                    _ => false,
+                }
+            };
+
+            if needs_copy {
+                std::fs::create_dir_all(&target_dir).map_err(|source| SkillStoreError::Io {
+                    path: target_dir.clone(),
+                    source,
+                })?;
+                std::fs::copy(&source_md, &target_md).map_err(|source| SkillStoreError::Io {
+                    path: target_md.clone(),
+                    source,
+                })?;
+                count += 1;
+            }
+        }
+
+        Ok(count)
+    }
 }
 
 fn validate_name(name: &str) -> Result<()> {
@@ -235,14 +308,12 @@ pub fn validate_skill_name(name: &str) -> Result<()> {
 
 /// `~/.small-rust-hermes/skills`.
 pub fn standard_user_root() -> Result<PathBuf> {
-    let home = dirs::home_dir()
-        .ok_or_else(|| SkillStoreError::Config("could not resolve $HOME".into()))?;
-    Ok(home.join(".small-rust-hermes").join("skills"))
+    Ok(hermes_core::data_path("skills"))
 }
 
 /// `./.small-rust-hermes/skills` if the project dir exists; else `None`.
 pub fn standard_project_root() -> Option<PathBuf> {
-    let p = PathBuf::from(".small-rust-hermes").join("skills");
+    let p = PathBuf::from(hermes_core::project_data_dirname()).join("skills");
     if p.exists() {
         Some(p)
     } else {

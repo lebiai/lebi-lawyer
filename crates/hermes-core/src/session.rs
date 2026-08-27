@@ -39,12 +39,19 @@ pub enum SessionEvent {
     Meta(SessionMeta),
     Message(Message),
     Usage(Usage),
+    /// Lawyer-facing work-record name. Last event wins.
+    Title(String),
+    /// Display timestamp for the next user [`Message`] in this file.
+    /// Engine turns and LLM requests ignore this line.
+    UserSentAt(chrono::DateTime<chrono::Utc>),
 }
 
 /// In-memory view of a session. Persistence is decoupled (see hermes-store).
 #[derive(Debug, Clone)]
 pub struct Session {
     pub meta: SessionMeta,
+    /// Last [`SessionEvent::Title`], else empty (UI derives from first question).
+    pub title: String,
     pub messages: Vec<Message>,
     pub total_input_tokens: u32,
     pub total_output_tokens: u32,
@@ -54,6 +61,7 @@ impl Session {
     pub fn new(meta: SessionMeta) -> Self {
         Self {
             meta,
+            title: String::new(),
             messages: Vec::new(),
             total_input_tokens: 0,
             total_output_tokens: 0,
@@ -67,10 +75,7 @@ impl Session {
 
     pub fn push_assistant(&mut self, content: Vec<crate::ContentBlock>) -> &Message {
         use crate::Role;
-        self.messages.push(Message {
-            role: Role::Assistant,
-            content,
-        });
+        self.messages.push(Message::new(Role::Assistant, content));
         self.messages.last().unwrap()
     }
 

@@ -1,2 +1,175 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
+
+/* 现代律所：冷灰纸面 + 海军主操作。色只在这里改。 */
+@theme {
+  --color-lebi-ink: #0f172a;
+  --color-lebi-ink-muted: #475569;
+  --color-lebi-line: #e2e8f0;
+  --color-lebi-paper: #f8fafc;
+  --color-lebi-surface: #ffffff;
+  --color-lebi-primary: #1e3a5f;
+  --color-lebi-primary-hover: #152a46;
+  --color-lebi-primary-soft: #1e3a5f14;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-lebi-ink: #f1f5f9;
+    --color-lebi-ink-muted: #94a3b8;
+    --color-lebi-line: #334155;
+    --color-lebi-paper: #0f172a;
+    --color-lebi-surface: #1e293b;
+    --color-lebi-primary: #1e3a5f;
+    --color-lebi-primary-hover: #152a46;
+    --color-lebi-primary-soft: #8aa4c428;
+  }
+}
+
+/* Source markers → quiet inline badges. Do not wash the sentence. */
+.lebi-src {
+  display: inline;
+  white-space: nowrap;
+}
+.lebi-src-tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.3;
+  padding: 0 5px;
+  margin-right: 0.35em;
+  border-radius: 3px;
+  border: 1px solid;
+  vertical-align: 0.12em;
+  letter-spacing: 0.02em;
+}
+.lebi-src-case .lebi-src-tag {
+  color: #0369a1;
+  border-color: #bae6fd;
+  background: #f8fafc;
+}
+.lebi-src-statute {
+  cursor: pointer;
+}
+.lebi-src-statute .lebi-src-tag {
+  color: #4338ca;
+  border-color: #c7d2fe;
+  background: #fafafe;
+}
+.lebi-src-experience .lebi-src-tag {
+  color: #047857;
+  border-color: #a7f3d0;
+  background: #f8fafc;
+}
+.lebi-src-web .lebi-src-tag {
+  color: #b45309;
+  border-color: #fde68a;
+  background: #fffdf7;
+}
+.lebi-src-ai .lebi-src-tag {
+  color: #57534e;
+  border-color: #e7e5e4;
+  background: #fafafa;
+}
+.lebi-src-loc {
+  border-bottom: 1px dotted #94a3b8;
+}
+
+/* 助手回复：文书，不是聊天气泡 */
+.lebi-doc {
+  color: var(--color-lebi-ink);
+  font-size: 15px;
+  line-height: 1.75;
+}
+.lebi-doc > :first-child {
+  margin-top: 0;
+}
+.lebi-doc h1,
+.lebi-doc h2,
+.lebi-doc h3,
+.lebi-doc h4 {
+  color: var(--color-lebi-ink);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+}
+.lebi-doc h1 {
+  font-size: 1.2rem;
+  margin: 1.1em 0 0.5em;
+}
+.lebi-doc h2 {
+  font-size: 1.05rem;
+  margin: 1.15em 0 0.4em;
+}
+.lebi-doc h3,
+.lebi-doc h4 {
+  font-size: 0.95rem;
+  margin: 1em 0 0.35em;
+}
+.lebi-doc p {
+  margin: 0.55em 0;
+}
+.lebi-doc ul,
+.lebi-doc ol {
+  margin: 0.5em 0;
+  padding-left: 1.25em;
+}
+.lebi-doc li {
+  margin: 0.2em 0;
+}
+.lebi-doc a {
+  color: var(--color-lebi-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.lebi-doc strong {
+  font-weight: 600;
+}
+.lebi-doc blockquote {
+  margin: 0.75em 0;
+  padding: 0.15em 0 0.15em 0.85em;
+  border-left: 2px solid var(--color-lebi-primary);
+  color: var(--color-lebi-ink-muted);
+}
+.lebi-doc hr {
+  border: 0;
+  border-top: 1px solid var(--color-lebi-line);
+  margin: 1.1em 0;
+}
+.lebi-doc table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 0.75em 0;
+}
+.lebi-doc th,
+.lebi-doc td {
+  border: 1px solid var(--color-lebi-line);
+  padding: 0.4em 0.6em;
+  text-align: left;
+}
+.lebi-doc th {
+  background: var(--color-lebi-paper);
+  font-weight: 600;
+}
+.lebi-doc code {
+  font-size: 0.88em;
+  background: var(--color-lebi-paper);
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+}
+.lebi-doc pre {
+  overflow-x: auto;
+  background: var(--color-lebi-paper);
+  border: 1px solid var(--color-lebi-line);
+  border-radius: 6px;
+  padding: 0.75em 1em;
+  font-size: 13px;
+}
+.lebi-doc pre code {
+  background: none;
+  padding: 0;
+}
+

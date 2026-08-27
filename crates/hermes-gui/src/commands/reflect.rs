@@ -60,8 +60,13 @@ pub async fn run_reflection(
     let skills = state.skill_store.list().unwrap_or_default();
     let memories = state.memory_store.list_active().unwrap_or_default();
 
+    let provider = state
+        .provider
+        .read()
+        .map_err(|e| GuiError::Internal(format!("provider lock: {e}")))?
+        .clone();
     let output = hermes_reflect::reflect(
-        state.provider.as_ref(),
+        provider.as_ref(),
         &active.session,
         &skills,
         &memories,

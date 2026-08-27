@@ -9,9 +9,15 @@ description = "Built-in tools: read, write, edit, bash, glob, grep"
 
 [dependencies]
 hermes-core = { workspace = true }
+hermes-convert = { workspace = true }
 hermes-memory = { workspace = true }
+hermes-knowledge = { workspace = true }
+hermes-law-corpus = { workspace = true }
+rusqlite = { version = "0.34", features = ["bundled"] }
 hermes-skills = { workspace = true }
 hermes-reflect = { workspace = true }
+hermes-files = { workspace = true }
+hermes-templates = { workspace = true }
 hermes-turn = { workspace = true }
 tokio = { workspace = true, features = ["process", "fs", "rt"] }
 async-trait = { workspace = true }
@@ -29,6 +35,10 @@ reqwest = { workspace = true }
 urlencoding = "2"
 once_cell = "1"
 htmd = "0.5.4"
+zip = "2"
+uuid = { workspace = true, features = ["v4"] }
+base64 = "0.22"
+dirs = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

@@ -156,9 +156,7 @@ impl Default for WorkspaceConfig {
 }
 
 fn default_workspace_root() -> std::path::PathBuf {
-    dirs::home_dir()
-        .map(|h| h.join(".small-rust-hermes").join("workspace"))
-        .unwrap_or_else(|| std::path::PathBuf::from("./workspace"))
+    hermes_core::data_path("workspace")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -219,7 +217,7 @@ impl Default for UiConfig {
 }
 
 fn default_ui_language() -> String {
-    "en-US".to_string()
+    "zh-CN".to_string()
 }
 
 /// Configuration for the `web_search` / `web_fetch` tools.
@@ -303,8 +301,7 @@ fn default_max_tokens() -> u32 {
 impl Config {
     /// Default config location: `~/.small-rust-hermes/config.toml`.
     pub fn default_path() -> Result<PathBuf> {
-        let home = dirs::home_dir().ok_or_else(|| anyhow!("could not resolve $HOME"))?;
-        Ok(home.join(".small-rust-hermes").join("config.toml"))
+        Ok(hermes_core::data_path("config.toml"))
     }
 
     pub fn load_default() -> Result<Self> {
@@ -323,9 +320,25 @@ impl Config {
     pub fn load_from(path: &Path) -> Result<Self> {
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("reading config at {}", path.display()))?;
-        let cfg: Self = toml::from_str(&raw)
+        let mut cfg: Self = toml::from_str(&raw)
             .with_context(|| format!("parsing config at {}", path.display()))?;
+        cfg.rehome_workspace_if_needed();
         Ok(cfg)
+    }
+
+    /// Keep workspace under the current product `data_root()` so products never
+    /// share upload/tool paths after data-dir isolation.
+    fn rehome_workspace_if_needed(&mut self) {
+        let expected = hermes_core::data_path("workspace");
+        let data = hermes_core::data_root();
+        if !self.workspace.root.starts_with(&data) {
+            tracing::warn!(
+                old = %self.workspace.root.display(),
+                new = %expected.display(),
+                "workspace.root re-homed under product data root"
+            );
+            self.workspace.root = expected;
+        }
     }
 
     pub fn default_config_toml() -> &'static str {
@@ -366,7 +379,7 @@ allow = []
 deny = []
 
 [ui]
-language = "en-US"
+language = "zh-CN"
 
 [web]
 search_backend = "scraper"   # scraper | tavily | brave_api
@@ -485,7 +498,7 @@ mod tests {
         assert!(cfg.active_provider().is_ok());
         assert_eq!(cfg.reflect.min_turns, 3);
         assert_eq!(cfg.context.model_limit, 128_000);
-        assert_eq!(cfg.ui.language, "en-US");
+        assert_eq!(cfg.ui.language, "zh-CN");
         assert_eq!(cfg.limits.max_tool_rounds, 25);
         assert_eq!(cfg.web.search_backend, "scraper");
         assert_eq!(cfg.web.cache_ttl_secs, 900);

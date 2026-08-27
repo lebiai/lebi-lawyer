@@ -82,8 +82,7 @@ impl McpConfig {
     }
 
     pub fn default_path() -> Result<PathBuf> {
-        let home = dirs::home_dir().ok_or_else(|| anyhow!("could not resolve $HOME"))?;
-        Ok(home.join(".small-rust-hermes").join("mcp.json"))
+        Ok(hermes_core::data_path("mcp.json"))
     }
 
     pub fn load_or_empty(path: &Path) -> Result<Self> {
@@ -126,9 +125,7 @@ fn ensure_officecli_skill() {
         Some(h) => h,
         None => return,
     };
-    let skill_path = home
-        .join(".small-rust-hermes")
-        .join("skills")
+    let skill_path = hermes_core::data_path("skills")
         .join("officecli")
         .join("SKILL.md");
     if skill_path.exists() {

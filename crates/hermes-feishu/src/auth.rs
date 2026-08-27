@@ -24,8 +24,7 @@ fn default_domain() -> String {
 
 impl StoredCreds {
     pub fn default_path() -> Result<PathBuf> {
-        let home = dirs::home_dir().context("resolving $HOME")?;
-        Ok(home.join(".small-rust-hermes").join("feishu.toml"))
+        Ok(hermes_core::data_path("feishu.toml"))
     }
 
     /// Load credentials from `path`. Returns `Ok(None)` if the file does not

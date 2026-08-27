@@ -120,18 +120,79 @@ pub fn match_for_query_hybrid<'a>(
     scored.into_iter().take(k).map(|(_, _, s)| s).collect()
 }
 
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c,
+        '\u{4e00}'..='\u{9fff}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{3000}'..='\u{303f}'
+    )
+}
+
+/// Tokenise for skill matching.
+///
+/// - Latin/digit tokens: min length 3 (unchanged)
+/// - Pure CJK spans of length ≥ 2 kept as whole tokens (e.g. triggers `分析`、`判决`)
+/// - CJK bigrams + trigrams from continuous runs (so “帮我分析这份判决书” hits `分析`/`判决书`)
 fn tokenise(s: &str) -> HashSet<String> {
-    s.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| t.chars().count() >= MIN_TOKEN_LEN)
-        .map(|t| t.to_string())
-        .collect()
+    let lower = s.to_lowercase();
+    let mut out: HashSet<String> = HashSet::new();
+
+    for t in lower.split(|c: char| !c.is_alphanumeric()) {
+        if t.is_empty() {
+            continue;
+        }
+        let n = t.chars().count();
+        let cjk_only = t.chars().all(is_cjk);
+        if cjk_only {
+            if n >= 2 {
+                out.insert(t.to_string());
+            }
+        } else if n >= MIN_TOKEN_LEN {
+            out.insert(t.to_string());
+        }
+    }
+
+    // Continuous CJK runs → 2-grams and 3-grams (handles no-space Chinese queries)
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !is_cjk(chars[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && is_cjk(chars[i]) {
+            i += 1;
+        }
+        let run: Vec<char> = chars[start..i].to_vec();
+        if run.len() >= 2 {
+            for w in run.windows(2) {
+                out.insert(format!("{}{}", w[0], w[1]));
+            }
+        }
+        if run.len() >= 3 {
+            for w in run.windows(3) {
+                out.insert(format!("{}{}{}", w[0], w[1], w[2]));
+            }
+        }
+    }
+
+    out
 }
 
 fn skill_bag(s: &LoadedSkill) -> HashSet<String> {
     let mut bag = HashSet::new();
     for t in &s.frontmatter.triggers {
-        bag.extend(tokenise(t));
+        // Keep short CJK triggers verbatim even if tokenizer edge-cases.
+        let trimmed = t.trim();
+        if !trimmed.is_empty() {
+            if trimmed.chars().all(is_cjk) && trimmed.chars().count() >= 2 {
+                bag.insert(trimmed.to_string());
+            }
+            bag.extend(tokenise(trimmed));
+        }
     }
     bag.extend(tokenise(&s.frontmatter.name));
     bag.extend(tokenise(&s.frontmatter.description));
@@ -204,6 +265,21 @@ mod tests {
         ];
         let hits = match_for_query(&skills, "rust", 2);
         assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn matches_chinese_short_triggers() {
+        let skills = vec![
+            skill(
+                "case-analysis",
+                "裁判文书深度分析",
+                &["分析", "判决", "判决书", "案子"],
+            ),
+            skill("contract-review", "合同审查", &["合同", "审查", "协议"]),
+        ];
+        let hits = match_for_query(&skills, "帮我分析这份判决书", 2);
+        assert!(!hits.is_empty());
+        assert_eq!(hits[0].frontmatter.name, "case-analysis");
     }
 
     #[test]

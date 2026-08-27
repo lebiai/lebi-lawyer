@@ -57,8 +57,7 @@ pub fn build_palace_index_simple(memories: &[LoadedMemory]) -> String {
 }
 
 fn base_dir() -> Result<PathBuf> {
-    let home = dirs::home_dir().context("resolving $HOME")?;
-    Ok(home.join(".small-rust-hermes"))
+    Ok(hermes_core::data_root())
 }
 
 pub fn palace_index_path() -> Result<PathBuf> {

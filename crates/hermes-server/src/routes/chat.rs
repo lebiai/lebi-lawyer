@@ -191,12 +191,7 @@ async fn handle_send(
                 }
             };
             let _ = writer.append(&SessionEvent::Meta(meta.clone()));
-            let session = Session {
-                meta,
-                messages: Vec::new(),
-                total_input_tokens: 0,
-                total_output_tokens: 0,
-            };
+            let session = Session::new(meta);
             sessions.insert(
                 session_id.clone(),
                 ActiveSession {
@@ -219,9 +214,9 @@ async fn handle_send(
         };
         let turn_system = sources.build_turn_system(&content);
 
-        let user_msg = hermes_core::Message {
-            role: hermes_core::Role::User,
-            content: std::iter::once(hermes_core::ContentBlock::Text { text: content.clone() })
+        let user_msg = hermes_core::Message::new(
+            hermes_core::Role::User,
+            std::iter::once(hermes_core::ContentBlock::Text { text: content.clone() })
                 .chain(attachments.iter().map(|a| hermes_core::ContentBlock::Image {
                     source: hermes_core::ImageSource {
                         kind: "base64".into(),
@@ -230,7 +225,7 @@ async fn handle_send(
                     },
                 }))
                 .collect(),
-        };
+        );
         active_session.session.messages.push(user_msg.clone());
         let _ = active_session
             .writer

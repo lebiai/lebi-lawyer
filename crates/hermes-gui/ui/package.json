@@ -5,13 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && node -e \"require('fs').writeFileSync('dist/diag.html', '<!DOCTYPE html><html lang=zh-CN><head><meta charset=UTF-8><title>诊断</title><style>body{font-family:system-ui;padding:2rem;background:#ecfdf5;color:#065f46}</style></head><body><h1>WebView 正常</h1><p>若见绿页，窗口正常，问题在 React 资源。</p><p id=l></p><script>document.getElementById(\\\"l\\\").textContent=location.href</script></body></html>')\"",
     "preview": "vite preview"
   },
   "dependencies": {
     "@tailwindcss/typography": "^0.5.19",
     "@tauri-apps/api": "^2",
+    "dompurify": "^3.2.4",
     "lucide-react": "^0.460",
+    "marked": "^15.0.7",
     "react": "^18.3",
     "react-dom": "^18.3",
     "react-markdown": "^9",
@@ -21,6 +23,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4",
+    "@types/dompurify": "^3.2.0",
     "@types/react": "^18.3",
     "@types/react-dom": "^18.3",
     "@vitejs/plugin-react": "^4",

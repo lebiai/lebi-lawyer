@@ -8,8 +8,7 @@ use anyhow::{Context, Result};
 
 /// `~/.small-rust-hermes/profile.md`
 pub fn profile_path() -> Result<PathBuf> {
-    let home = dirs::home_dir().context("resolving $HOME")?;
-    Ok(home.join(".small-rust-hermes").join("profile.md"))
+    Ok(hermes_core::data_path("profile.md"))
 }
 
 /// Read the compiled profile. Returns `Ok(None)` if the file does not exist.

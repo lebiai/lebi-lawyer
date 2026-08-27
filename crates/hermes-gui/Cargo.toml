@@ -5,15 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "small-rust-hermes GUI binary (Tauri 2.x desktop app)"
+description = "乐彼AI-超级律师 (LEBI-superlawyer) desktop app (Tauri 2.x + embedded lawyer skills)"
+default-run = "乐彼AI-超级律师"
 
 [[bin]]
-name = "hermes-gui"
+name = "乐彼AI-超级律师"
 path = "src/main.rs"
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-
 [dependencies]
 hermes-core = { workspace = true }
 hermes-llm = { workspace = true }
@@ -23,7 +22,15 @@ hermes-skills = { workspace = true }
 hermes-memory = { workspace = true }
 hermes-reflect = { workspace = true }
 hermes-tools = { workspace = true }
+hermes-templates = { workspace = true }
 hermes-turn = { workspace = true }
+hermes-convert = { workspace = true }
+hermes-knowledge = { workspace = true }
+hermes-law-corpus = { workspace = true }
+hermes-files = { workspace = true }
+base64 = "0.22"
+rusqlite = { version = "0.34", features = ["bundled"] }
+uuid = { workspace = true }
 tauri = { version = "2", features = [] }
 tokio = { workspace = true }
 anyhow = { workspace = true }
@@ -36,6 +43,7 @@ dirs = { workspace = true }
 futures = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-
+tracing-appender = { workspace = true }
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 [lints]
 workspace = true

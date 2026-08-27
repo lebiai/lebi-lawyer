@@ -5,6 +5,9 @@ interface UiState {
   language: Language;
   setLanguage: (language: string) => void;
   t: (key: TranslationKey, params?: Record<string, string | number>) => string;
+  /** First-run / after deleting API key. */
+  needsSetup: boolean;
+  setNeedsSetup: (v: boolean) => void;
 }
 
 const makeTranslator =
@@ -13,10 +16,12 @@ const makeTranslator =
     translate(language, key, params);
 
 export const useUiStore = create<UiState>((set) => ({
-  language: "en-US",
+  language: "zh-CN",
   setLanguage: (language) => {
     const normalized = normalizeLanguage(language);
     set({ language: normalized, t: makeTranslator(normalized) });
   },
-  t: makeTranslator("en-US"),
+  t: makeTranslator("zh-CN"),
+  needsSetup: false,
+  setNeedsSetup: (v) => set({ needsSetup: v }),
 }));

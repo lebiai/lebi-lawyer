@@ -98,17 +98,18 @@ fn parse_rule(s: &str) -> PermissionRule {
 /// Extract the key argument from a tool call's JSON input, matching the same
 /// logic as `tool_call_summary()`.
 fn extract_key_arg(tool_name: &str, input: &serde_json::Value) -> Option<String> {
-    let key_field = match tool_name {
-        "bash" => "command",
-        "write" => "file_path",
-        "edit" => "file_path",
-        "web_fetch" => "url",
-        "web_search" => "query",
-        _ => "",
+    // Prefer canonical field; fall back to aliases used by hermes-tools (path vs file_path).
+    let key_fields: &[&str] = match tool_name {
+        "bash" => &["command"],
+        "write" | "edit" | "file_delete" | "file_mkdir" | "file_preview" => &["path", "file_path"],
+        "file_move" | "file_copy" => &["target", "source", "path"],
+        "web_fetch" => &["url"],
+        "web_search" => &["query"],
+        _ => &[],
     };
 
-    if !key_field.is_empty() {
-        if let Some(val) = input.get(key_field).and_then(|v| v.as_str()) {
+    for key_field in key_fields {
+        if let Some(val) = input.get(*key_field).and_then(|v| v.as_str()) {
             return Some(val.to_string());
         }
     }

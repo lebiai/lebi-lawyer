@@ -1,14 +1,22 @@
-target
-.claude
-.DS_Store
-*.dmg
-*.app
-article.md
-article2.md
-article3.md
-article4.md
-article5.md
-article6.md
-article*.md
+# Build
+target/
+dist/
 node_modules/
-dist
+*.app
+*.dmg
+
+# Local / secrets
+.DS_Store
+.claude
+.env
+scripts/macos-sign-env.local
+
+# Raw statute download dumps (corpus product is products/law-hermes/data)
+知识库/
+
+# Scratch notes (do not promote to product docs)
+article*.md
+
+# 法规语料：原始 zip 与解压中间态（入库产物见 products/law-hermes/data）
+知识库/**/_extracted/
+知识库/**/*.zip

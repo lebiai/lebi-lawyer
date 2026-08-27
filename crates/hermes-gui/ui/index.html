@@ -1,11 +1,84 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hermes</title>
+    <title>乐彼AI-超级律师</title>
+    <link rel="icon" href="./app-logo.png" />
+    <style>
+      #loading-screen {
+        position: fixed; inset: 0; z-index: 9999;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        background: #f8fafc;
+        transition: opacity 0.2s ease;
+        font-family: system-ui, -apple-system, "PingFang SC", "Noto Sans SC", sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        #loading-screen { background: #0f172a; }
+        .loading-label { color: #94a3b8; }
+        .loader { border-color: #334155; border-top-color: #1e3a5f; }
+      }
+      #loading-screen.hidden { opacity: 0; pointer-events: none; }
+      .loader {
+        width: 22px; height: 22px;
+        border: 2px solid #e2e8f0; border-top-color: #1e3a5f;
+        border-radius: 50%; animation: spin 0.8s linear infinite;
+      }
+      .loading-label { margin-top: 12px; font-size: 13px; color: #475569; }
+      .loading-error {
+        max-width: 22rem; margin-top: 1rem; padding: 0.75rem 1rem;
+        font-size: 12px; line-height: 1.5; color: #991b1b;
+        background: #fef2f2; border: 1px solid #fecaca; border-radius: 0.5rem;
+        text-align: center; display: none;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+    <script>
+      // If JS never mounts, show a clear message instead of a blank window (C2).
+      window.__LEBI_UI_MOUNTED__ = false;
+      window.addEventListener("error", function (e) {
+        var box = document.getElementById("loading-error");
+        if (box && !window.__LEBI_UI_MOUNTED__) {
+          box.style.display = "block";
+          box.textContent =
+            "界面脚本加载失败：" +
+            (e && e.message ? e.message : "未知错误") +
+            "。请完全退出后重新打开，或重新构建前端资源。";
+        }
+      });
+      window.addEventListener("unhandledrejection", function (e) {
+        var box = document.getElementById("loading-error");
+        if (box && !window.__LEBI_UI_MOUNTED__) {
+          box.style.display = "block";
+          var r = e && e.reason;
+          box.textContent =
+            "界面启动异常：" +
+            (r && r.message ? r.message : String(r || "unknown"));
+        }
+      });
+      setTimeout(function () {
+        if (window.__LEBI_UI_MOUNTED__) return;
+        var root = document.getElementById("root");
+        var box = document.getElementById("loading-error");
+        var loading = document.getElementById("loading-screen");
+        if (root && root.childNodes.length === 0 && box) {
+          box.style.display = "block";
+          box.textContent =
+            "界面未能启动（资源可能未正确加载）。请关闭本窗口，在项目目录执行：\n" +
+            "cd crates/hermes-gui/ui && npm run build\n" +
+            "然后重新运行应用。";
+          if (loading) loading.classList.remove("hidden");
+        }
+      }, 5000);
+    </script>
   </head>
-  <body class="bg-gray-50 dark:bg-gray-900">
+  <body class="bg-lebi-paper text-lebi-ink">
+    <div id="loading-screen">
+      <img src="./app-logo.png" alt="乐彼AI-超级律师" width="56" height="56" style="width:56px;height:56px;border-radius:12px;margin-bottom:14px" />
+      <div class="loader"></div>
+      <div class="loading-label">乐彼AI-超级律师加载中…</div>
+      <div id="loading-error" class="loading-error"></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

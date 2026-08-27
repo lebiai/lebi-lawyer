@@ -363,13 +363,11 @@ fn id_prefix(id: &str, n: usize) -> &str {
 }
 
 pub fn standard_user_root() -> Result<PathBuf> {
-    let home = dirs::home_dir()
-        .ok_or_else(|| MemoryStoreError::Config("could not resolve $HOME".into()))?;
-    Ok(home.join(".small-rust-hermes").join("memories"))
+    Ok(hermes_core::data_path("memories"))
 }
 
 pub fn standard_project_root() -> Option<PathBuf> {
-    let p = PathBuf::from(".small-rust-hermes").join("memories");
+    let p = PathBuf::from(hermes_core::project_data_dirname()).join("memories");
     if p.exists() {
         Some(p)
     } else {

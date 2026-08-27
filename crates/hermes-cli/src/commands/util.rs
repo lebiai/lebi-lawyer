@@ -54,7 +54,7 @@ const WEB_EXTRACT_MAX_TOKENS: u32 = 2048;
 /// search backend + keys, and the cache TTL — all from the `[web]` config.
 pub fn build_web_ctx(cfg: &Config, provider: Arc<dyn LlmProvider>) -> Arc<WebToolsContext> {
     Arc::new(WebToolsContext {
-        extract_provider: provider,
+        extract_provider: Arc::new(std::sync::RwLock::new(provider)),
         extract_model: cfg.web.extract_model.clone(),
         extract_max_tokens: WEB_EXTRACT_MAX_TOKENS,
         search_backend: SearchBackend::parse(&cfg.web.search_backend),
@@ -68,12 +68,9 @@ pub fn build_web_ctx(cfg: &Config, provider: Arc<dyn LlmProvider>) -> Arc<WebToo
 ///
 /// Path: `~/.small-rust-hermes/sessions/<timestamp>-<short-id>.jsonl`.
 pub fn session_path_for(meta: &SessionMeta) -> Result<PathBuf> {
-    let home = dirs::home_dir().context("resolving $HOME")?;
     let stamp = meta.created_at.format("%Y-%m-%dT%H-%M-%S");
     let short_id = &meta.id[..8.min(meta.id.len())];
-    Ok(home
-        .join(".small-rust-hermes")
-        .join("sessions")
+    Ok(hermes_core::data_path("sessions")
         .join(format!("{stamp}-{short_id}.jsonl")))
 }
 

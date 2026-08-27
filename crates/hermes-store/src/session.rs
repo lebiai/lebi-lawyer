@@ -107,6 +107,7 @@ pub fn read_session(path: impl AsRef<Path>) -> Result<Session> {
     let reader = BufReader::new(file);
 
     let mut session: Option<Session> = None;
+    let mut pending_user_sent_at = None;
     for (idx, line) in reader.lines().enumerate() {
         let line = line.map_err(|source| SessionError::Io {
             path: path.to_path_buf(),
@@ -132,11 +133,19 @@ pub fn read_session(path: impl AsRef<Path>) -> Result<Session> {
                     tracing::debug!(line = idx + 1, "extra meta event ignored");
                 }
             }
-            SessionEvent::Message(msg) => {
+            SessionEvent::Message(mut msg) => {
                 let s = session
                     .as_mut()
                     .ok_or_else(|| SessionError::MissingMeta { path: path.to_path_buf() })?;
+                if msg.role == hermes_core::Role::User {
+                    if let Some(at) = pending_user_sent_at.take() {
+                        msg.sent_at = Some(at);
+                    }
+                }
                 s.messages.push(msg);
+            }
+            SessionEvent::UserSentAt(at) => {
+                pending_user_sent_at = Some(at);
             }
             SessionEvent::Usage(u) => {
                 let s = session
@@ -144,11 +153,108 @@ pub fn read_session(path: impl AsRef<Path>) -> Result<Session> {
                     .ok_or_else(|| SessionError::MissingMeta { path: path.to_path_buf() })?;
                 s.record_usage(u);
             }
+            SessionEvent::Title(t) => {
+                let s = session
+                    .as_mut()
+                    .ok_or_else(|| SessionError::MissingMeta { path: path.to_path_buf() })?;
+                s.title = t;
+            }
         }
     }
 
     session.ok_or_else(|| SessionError::MissingMeta {
         path: path.to_path_buf(),
+    })
+}
+
+/// Lightweight listing fields without loading the full transcript into memory.
+#[derive(Debug, Clone)]
+pub struct SessionListEntry {
+    pub id: String,
+    pub created_at: String,
+    /// Empty string means "new / untitled" — UI should localize.
+    pub title: String,
+}
+
+/// Lightweight listing fields. Reads meta + first visible user question,
+/// then keeps scanning for later `Title` events (last wins) without
+/// re-parsing dump-sized message lines.
+pub fn peek_session_list_entry(path: impl AsRef<Path>) -> Result<SessionListEntry> {
+    let path = path.as_ref();
+    let file = File::open(path).map_err(|source| SessionError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let reader = BufReader::new(file);
+
+    let mut id: Option<String> = None;
+    let mut created_at: Option<String> = None;
+    let mut named: Option<String> = None;
+    let mut first_question: Option<String> = None;
+
+    // Bound pathological files. Title is append-only at the tail, so we still
+    // scan later lines — but only parse cheap `{"title":…}` prefixes after
+    // meta + first question are known (avoid re-parsing 80k dump messages).
+    const MAX_LINES: usize = 20_000;
+
+    for (idx, line) in reader.lines().enumerate() {
+        if idx >= MAX_LINES {
+            break;
+        }
+        let line = line.map_err(|source| SessionError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("{\"user_sent_at\"") {
+            continue;
+        }
+        if trimmed.starts_with("{\"title\"") {
+            if let Ok(SessionEvent::Title(t)) = serde_json::from_str(&line) {
+                let t = t.trim();
+                if !t.is_empty() {
+                    named = Some(t.to_string());
+                }
+            }
+            continue;
+        }
+        if id.is_some() && first_question.is_some() {
+            continue;
+        }
+        let event: SessionEvent = match serde_json::from_str(&line) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        match event {
+            SessionEvent::Meta(meta) if id.is_none() => {
+                id = Some(meta.id);
+                created_at = Some(meta.created_at.to_rfc3339());
+            }
+            SessionEvent::Message(msg)
+                if first_question.is_none() && msg.role == hermes_core::Role::User =>
+            {
+                let q = hermes_core::visible_user_question(&msg.content);
+                if !q.is_empty() {
+                    first_question = Some(hermes_core::title_from_question(&q, 40));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let id = id.ok_or_else(|| SessionError::MissingMeta {
+        path: path.to_path_buf(),
+    })?;
+    let created_at = created_at.unwrap_or_default();
+    let title = named.or(first_question).unwrap_or_default();
+
+    Ok(SessionListEntry {
+        id,
+        created_at,
+        title,
     })
 }
 
@@ -174,7 +280,7 @@ pub fn list_sessions(dir: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
             Some((t, p))
         })
         .collect();
-    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    entries.sort_by_key(|b| std::cmp::Reverse(b.0));
     Ok(entries.into_iter().map(|(_, p)| p).collect())
 }
 
@@ -182,6 +288,114 @@ pub fn list_sessions(dir: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
 mod tests {
     use super::*;
     use hermes_core::{Message, SessionMeta, Usage};
+
+    #[test]
+    fn peek_list_entry_stops_at_first_user_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let meta = SessionMeta::new("model-x", "openai");
+        let mut writer = SessionWriter::create(&path).unwrap();
+        writer.append(&SessionEvent::Meta(meta.clone())).unwrap();
+        writer
+            .append(&SessionEvent::Message(Message::user_text("合同审查请帮忙")))
+            .unwrap();
+        writer
+            .append(&SessionEvent::Message(Message::user_text("第二条消息不应进标题")))
+            .unwrap();
+
+        let peek = peek_session_list_entry(&path).unwrap();
+        assert_eq!(peek.id, meta.id);
+        assert_eq!(peek.title, "合同审查请帮忙");
+        assert!(!peek.created_at.is_empty());
+    }
+
+    #[test]
+    fn read_session_pairs_user_sent_at_with_next_user_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stamped.jsonl");
+        let meta = SessionMeta::new("m", "openai");
+        let at = meta.created_at;
+        let mut writer = SessionWriter::create(&path).unwrap();
+        writer.append(&SessionEvent::Meta(meta)).unwrap();
+        writer
+            .append(&SessionEvent::Message(Message::user_text("旧消息无戳")))
+            .unwrap();
+        writer.append(&SessionEvent::UserSentAt(at)).unwrap();
+        writer
+            .append(&SessionEvent::Message(Message::user_text("新消息")))
+            .unwrap();
+        let session = read_session(&path).unwrap();
+        assert!(session.messages[0].sent_at.is_none());
+        assert_eq!(session.messages[1].sent_at, Some(at));
+    }
+
+    #[test]
+    fn peek_prefers_title_event_over_first_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("named.jsonl");
+        let meta = SessionMeta::new("m", "openai");
+        let mut writer = SessionWriter::create(&path).unwrap();
+        writer.append(&SessionEvent::Meta(meta.clone())).unwrap();
+        writer
+            .append(&SessionEvent::Message(Message::user_text("分析案例")))
+            .unwrap();
+        writer
+            .append(&SessionEvent::Title("白某继承纠纷".into()))
+            .unwrap();
+        let peek = peek_session_list_entry(&path).unwrap();
+        assert_eq!(peek.title, "白某继承纠纷");
+    }
+
+    #[test]
+    fn peek_strips_embedded_file_dump_from_default_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dump.jsonl");
+        let meta = SessionMeta::new("m", "openai");
+        let mut writer = SessionWriter::create(&path).unwrap();
+        writer.append(&SessionEvent::Meta(meta)).unwrap();
+        writer
+            .append(&SessionEvent::Message(Message::new(
+                hermes_core::Role::User,
+                vec![
+                    hermes_core::ContentBlock::Text {
+                        text: "请审查合同".into(),
+                    },
+                    hermes_core::ContentBlock::Text {
+                        text: "\n--- 文件内容: 合同.docx (9 字符) ---\n很长\n--- 文件内容结束 ---\n"
+                            .into(),
+                    },
+                ],
+            )))
+            .unwrap();
+        let peek = peek_session_list_entry(&path).unwrap();
+        assert_eq!(peek.title, "请审查合同");
+    }
+
+    #[test]
+    fn peek_finds_title_appended_after_many_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("late-title.jsonl");
+        let meta = SessionMeta::new("m", "openai");
+        let mut writer = SessionWriter::create(&path).unwrap();
+        writer.append(&SessionEvent::Meta(meta)).unwrap();
+        writer
+            .append(&SessionEvent::Message(Message::user_text("分析案例")))
+            .unwrap();
+        for _ in 0..250 {
+            writer
+                .append(&SessionEvent::Usage(Usage {
+                    input_tokens: 1,
+                    output_tokens: 1,
+                    ..Default::default()
+                }))
+                .unwrap();
+        }
+        writer
+            .append(&SessionEvent::Title("白某继承纠纷".into()))
+            .unwrap();
+        let peek = peek_session_list_entry(&path).unwrap();
+        assert_eq!(peek.title, "白某继承纠纷");
+    }
 
     #[test]
     fn append_meta_then_message() {

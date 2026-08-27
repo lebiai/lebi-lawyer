@@ -1,8 +1,13 @@
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { Loader2, CheckCircle2, XCircle, ChevronDown, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { memo, useMemo } from "react";
 import { useUiStore } from "../../store/uiStore";
+import { renderMarkdown } from "../../utils/markdown";
+import { extractDeliverablesFromToolCalls } from "../../utils/deliverables";
+import { extractStatuteCitesFromTools } from "../../utils/statuteCites";
+import { collectSourceKinds } from "../../utils/sourceTags";
+import { ProcessTrail } from "./ProcessTrail";
+import { DeliverableCard } from "./DeliverableCard";
+import { StatuteCiteCard } from "./StatuteCiteCard";
+import { SourceStrip } from "./SourceStrip";
 
 interface ToolCall {
   id: string;
@@ -17,78 +22,97 @@ interface Props {
   toolCalls: ToolCall[];
 }
 
-function ToolCallCard({ tc, runningLabel }: { tc: ToolCall; runningLabel: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const isRunning = tc.result === undefined;
+/** Streaming: light shell; long text plain; tools collapsed. */
+const STREAM_MD_LIMIT = 3500;
+
+const StreamingBubble = memo(function StreamingBubble({
+  text,
+  thinking,
+  toolCalls,
+}: Props) {
+  const t = useUiStore((s) => s.t);
+  const heavy = text.length > STREAM_MD_LIMIT;
+  const html = !heavy && text ? renderMarkdown(text) : "";
+  const deliverables = useMemo(
+    () => extractDeliverablesFromToolCalls(toolCalls),
+    [toolCalls]
+  );
+  const statuteCites = useMemo(
+    () => extractStatuteCitesFromTools(toolCalls),
+    [toolCalls]
+  );
+  const sourceKinds = useMemo(
+    () => collectSourceKinds({ tools: toolCalls, text }),
+    [toolCalls, text]
+  );
+
+  if (!text && !thinking && toolCalls.length === 0) {
+    return null;
+  }
 
   return (
-    <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-      <button
-        onClick={() => !isRunning && setExpanded(!expanded)}
-        className="w-full flex items-center gap-2 px-3 py-2 text-xs hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
-      >
-        {isRunning ? (
-          <Loader2 size={14} className="text-blue-500 animate-spin shrink-0" />
-        ) : tc.isError ? (
-          <XCircle size={14} className="text-red-500 shrink-0" />
-        ) : (
-          <CheckCircle2 size={14} className="text-green-500 shrink-0" />
-        )}
-        <span className="font-medium font-mono">{tc.name}</span>
-        {isRunning && (
-          <span className="text-gray-400 ml-auto">{runningLabel}</span>
-        )}
-        {!isRunning && tc.result && (
-          expanded
-            ? <ChevronDown size={12} className="ml-auto text-gray-400" />
-            : <ChevronRight size={12} className="ml-auto text-gray-400" />
-        )}
-      </button>
-      {expanded && tc.result && (
-        <div className="border-t border-gray-200 dark:border-gray-700 px-3 py-2 bg-gray-50 dark:bg-gray-800/50">
-          <pre className="text-xs whitespace-pre-wrap font-mono text-gray-600 dark:text-gray-400 max-h-48 overflow-y-auto">
-            {tc.result.length > 2000 ? tc.result.slice(0, 2000) + "\n..." : tc.result}
-          </pre>
+    <div className="w-full space-y-2">
+      <ProcessTrail
+        thinking={thinking}
+        tools={toolCalls.map((tc) => ({
+          id: tc.id,
+          name: tc.name,
+          result: tc.result,
+          isError: tc.isError,
+          // Live stream only: no result yet means still executing
+          running: tc.result === undefined,
+        }))}
+        thinkingLabel={t("message.thinking")}
+        processLabel={t("chat.process")}
+        runningLabel={t("message.toolRunning")}
+        doneLabel={t("message.toolDone")}
+        failedLabel={t("message.toolFailed")}
+      />
+
+      {deliverables.length > 0 && (
+        <DeliverableCard
+          items={deliverables}
+          title={t("chat.deliverableTitle")}
+          openLabel={t("chat.openFile")}
+          revealLabel={t("chat.revealFile")}
+        />
+      )}
+
+      {sourceKinds.length > 0 && <SourceStrip kinds={sourceKinds} t={t} />}
+
+      {statuteCites.length > 0 && (
+        <StatuteCiteCard
+          items={statuteCites}
+          title={t("statute.citeTitle")}
+          copyLabel={t("statute.copyCite")}
+          copiedLabel={t("statute.copied")}
+          expandLabel={t("statute.expand")}
+          collapseLabel={t("statute.collapse")}
+        />
+      )}
+
+      {text && (
+        <div className="w-full rounded-lg border border-lebi-line bg-lebi-surface px-5 py-4">
+          {heavy ? (
+            <>
+              <p className="text-[11px] text-lebi-ink-muted mb-2">
+                生成中 · {text.length.toLocaleString()} 字
+              </p>
+              <div className="lebi-doc whitespace-pre-wrap max-h-[22rem] overflow-y-auto">
+                {text}
+              </div>
+            </>
+          ) : (
+            <div
+              className="lebi-doc max-w-none"
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
+          )}
+          <span className="inline-block w-1.5 h-4 bg-lebi-primary/50 animate-pulse ml-0.5 align-middle" />
         </div>
       )}
     </div>
   );
-}
+});
 
-export function StreamingBubble({ text, thinking, toolCalls }: Props) {
-  const t = useUiStore((s) => s.t);
-  return (
-    <div className="flex justify-start">
-      <div className="max-w-[80%] space-y-2">
-        {thinking && (
-          <div className="text-xs text-gray-400 border border-gray-200 dark:border-gray-700 rounded-lg p-2">
-            <div className="flex items-center gap-1.5 mb-1">
-              <Loader2 size={12} className="animate-spin" />
-              <span className="font-medium">{t("message.thinking")}</span>
-            </div>
-            <pre className="whitespace-pre-wrap font-mono text-gray-500 max-h-32 overflow-y-auto">
-              {thinking.length > 500 ? "..." + thinking.slice(-500) : thinking}
-            </pre>
-          </div>
-        )}
-
-        {toolCalls.map((tc) => (
-          <ToolCallCard key={tc.id} tc={tc} runningLabel={t("message.toolRunning")} />
-        ))}
-
-        {text && (
-          <div className="prose prose-sm dark:prose-invert max-w-none">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
-            <span className="inline-block w-1.5 h-4 bg-gray-400 animate-pulse ml-0.5" />
-          </div>
-        )}
-
-        {!text && !thinking && toolCalls.length === 0 && (
-          <div className="flex items-center gap-1 text-gray-400 text-sm">
-            <span className="inline-block w-1.5 h-4 bg-gray-400 animate-pulse" />
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
+export { StreamingBubble };

@@ -26,8 +26,7 @@ pub enum MemoryEvent {
 }
 
 fn default_path() -> Result<PathBuf> {
-    let home = dirs::home_dir().context("resolving $HOME")?;
-    Ok(home.join(".small-rust-hermes").join("memory-stats.jsonl"))
+    Ok(hermes_core::data_path("memory-stats.jsonl"))
 }
 
 /// Append a stat entry. Best-effort write.

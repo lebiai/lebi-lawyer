@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Save, RefreshCw, Plus, X } from "lucide-react";
+import { Save, RefreshCw, Plus, X, ChevronDown, ChevronRight } from "lucide-react";
 import { useUiStore } from "../../store/uiStore";
 import type { Language } from "../../i18n";
+import { toast } from "../../utils/toast";
+import { appConfirm } from "../../utils/appDialog";
+import { Button } from "../ui";
+import { LicenseSettingsCard } from "../license/LicenseSettingsCard";
+import { UpdateCard } from "../settings/UpdateCard";
 
 interface ConfigView {
   defaultProvider: string;
@@ -17,6 +22,7 @@ interface ConfigView {
   permissionsDeny: string[];
   workspaceRoot: string;
   uiLanguage: Language;
+  needsSetup?: boolean;
 }
 
 interface Form {
@@ -51,10 +57,12 @@ export function SettingsPanel() {
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [savedAt, setSavedAt] = useState<number | null>(null);
+
   const [saving, setSaving] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const t = useUiStore((s) => s.t);
   const setLanguage = useUiStore((s) => s.setLanguage);
+  const setNeedsSetup = useUiStore((s) => s.setNeedsSetup);
 
   const load = async () => {
     try {
@@ -107,11 +115,13 @@ export function SettingsPanel() {
           uiLanguage: form.uiLanguage,
         },
       });
-      setSavedAt(Date.now());
       setLanguage(form.uiLanguage);
       update("apiKey", "");
+      toast.success(t("settings.saved"));
     } catch (e) {
-      setError(String(e instanceof Error ? e.message : e));
+      const msg = String(e instanceof Error ? e.message : e);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
@@ -127,7 +137,7 @@ export function SettingsPanel() {
   if (!config || !form) {
     return (
       <div className="flex-1 flex items-center justify-center">
-        <p className="text-sm text-gray-500">{t("settings.loading")}</p>
+        <p className="text-sm text-lebi-ink-muted">{t("settings.loading")}</p>
       </div>
     );
   }
@@ -135,41 +145,25 @@ export function SettingsPanel() {
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="max-w-2xl mx-auto p-6 space-y-6">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">{t("settings.title")}</h2>
+        <div className="flex items-center justify-end">
           <div className="flex items-center gap-2">
-            <button
+            <Button
+              variant="secondary"
               onClick={load}
-              className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-800"
               title={t("settings.reloadTitle")}
             >
               <RefreshCw size={12} />
               {t("settings.reload")}
-            </button>
-            <button
-              onClick={save}
-              disabled={saving}
-              className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-            >
+            </Button>
+            <Button onClick={save} disabled={saving}>
               <Save size={12} />
               {saving ? t("settings.saving") : t("settings.save")}
-            </button>
+            </Button>
           </div>
         </div>
 
-        {error && (
-          <p className="text-sm text-red-500 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded px-3 py-2">
-            {error}
-          </p>
-        )}
-        {savedAt && !error && (
-          <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded px-3 py-2">
-            {t("settings.saved")}
-          </p>
-        )}
-
         <section className="space-y-3">
-          <h3 className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+          <h3 className="text-xs font-medium text-lebi-ink-muted uppercase tracking-wide">
             {t("settings.interface")}
           </h3>
           <div className="grid grid-cols-2 gap-4">
@@ -183,95 +177,163 @@ export function SettingsPanel() {
               ]}
             />
           </div>
-          <p className="text-xs text-gray-400">{t("settings.languageHint")}</p>
+          <p className="text-xs text-lebi-ink-muted">{t("settings.languageHint")}</p>
         </section>
 
+        <LicenseSettingsCard />
+        <UpdateCard />
+
         <section className="space-y-3">
-          <h3 className="text-xs font-medium text-gray-500 uppercase tracking-wide">
-            {t("settings.provider")} — {config.defaultProvider}
+          <h3 className="text-xs font-medium text-lebi-ink-muted uppercase tracking-wide">
+            {t("settings.provider")}
           </h3>
-          <div className="grid grid-cols-2 gap-4">
-            <TextField label={t("settings.model")} value={form.model} onChange={(v) => update("model", v)} />
+          <p className="text-xs text-lebi-ink-muted">
+            {t("settings.providerHint", { provider: config.defaultProvider })}
+          </p>
+          <div className="rounded-lg border border-lebi-line bg-lebi-paper px-3 py-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <p className="text-sm font-medium text-lebi-ink">{t("settings.apiKey")}</p>
+                <p className="text-xs text-lebi-ink-muted mt-0.5">
+                  {config.needsSetup
+                    ? t("settings.keyEmpty")
+                    : t("settings.keySet", { key: config.apiKeyMasked })}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    const el = document.getElementById("settings-api-key");
+                    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                    (el as HTMLInputElement | null)?.focus();
+                  }}
+                >
+                  {t("settings.changeKey")}
+                </Button>
+                <Button
+                  variant="danger"
+                  disabled={!!config.needsSetup}
+                  onClick={async () => {
+                    const ok = await appConfirm(t("settings.deleteKeyConfirm"), {
+                      title: t("settings.deleteKey"),
+                      confirmLabel: t("files.dialogConfirm"),
+                      cancelLabel: t("files.dialogCancel"),
+                    });
+                    if (!ok) return;
+                    try {
+                      const c = await invoke<ConfigView>("clear_api_key");
+                      setConfig(c);
+                      setForm(toForm(c));
+                      setNeedsSetup(true);
+                      toast.success(t("settings.keyCleared"));
+                    } catch (e) {
+                      toast.error(String(e));
+                    }
+                  }}
+                >
+                  {t("settings.deleteKey")}
+                </Button>
+              </div>
+            </div>
             <TextField
-              label={t("settings.maxTokens")}
-              value={form.maxTokens}
-              onChange={(v) => update("maxTokens", v)}
-              type="number"
-            />
-            <TextField
-              label={t("settings.baseUrl")}
-              value={form.baseUrl}
-              onChange={(v) => update("baseUrl", v)}
-              className="col-span-2"
-            />
-            <TextField
-              label={t("settings.apiKey")}
+              id="settings-api-key"
+              label={t("settings.changeKey")}
               value={form.apiKey}
               onChange={(v) => update("apiKey", v)}
               placeholder={t("settings.apiKeyPlaceholder", { key: config.apiKeyMasked })}
               type="password"
-              className="col-span-2"
             />
+            <p className="text-xs text-lebi-ink-muted">{t("settings.apiKeyHint")}</p>
           </div>
-        </section>
-
-        <section className="space-y-3">
-          <h3 className="text-xs font-medium text-gray-500 uppercase tracking-wide">{t("settings.reflection")}</h3>
           <div className="grid grid-cols-2 gap-4">
+            <TextField label={t("settings.model")} value={form.model} onChange={(v) => update("model", v)} />
             <TextField
-              label={t("settings.minTurns")}
-              value={form.reflectMinTurns}
-              onChange={(v) => update("reflectMinTurns", v)}
-              type="number"
-            />
-            <div className="flex items-end pb-1">
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.reflectAutoAcceptMemories}
-                  onChange={(e) => update("reflectAutoAcceptMemories", e.target.checked)}
-                />
-                {t("settings.autoAcceptMemories")}
-              </label>
-            </div>
-          </div>
-        </section>
-
-        <section className="space-y-3">
-          <h3 className="text-xs font-medium text-gray-500 uppercase tracking-wide">{t("settings.context")}</h3>
-          <div className="grid grid-cols-2 gap-4">
-            <TextField
-              label={t("settings.modelLimit")}
-              value={form.contextModelLimit}
-              onChange={(v) => update("contextModelLimit", v)}
-              type="number"
+              label={t("settings.baseUrl")}
+              value={form.baseUrl}
+              onChange={(v) => update("baseUrl", v)}
             />
           </div>
-        </section>
-
-        <section className="space-y-3">
-          <h3 className="text-xs font-medium text-gray-500 uppercase tracking-wide">
-            {t("settings.toolPermissions")}
-          </h3>
-          <p className="text-xs text-gray-400">{t("settings.permissionHelp")}</p>
-          <RuleList
-            label={t("settings.allow")}
-            tone="green"
-            rules={form.permissionsAllow}
-            onChange={(rules) => update("permissionsAllow", rules)}
-          />
-          <RuleList
-            label={t("settings.deny")}
-            tone="red"
-            rules={form.permissionsDeny}
-            onChange={(rules) => update("permissionsDeny", rules)}
-          />
+          <p className="text-xs text-lebi-ink-muted">{t("settings.permissionsHint")}</p>
         </section>
 
         <section className="space-y-2">
-          <h3 className="text-xs font-medium text-gray-500 uppercase tracking-wide">{t("settings.workspace")}</h3>
+          <h3 className="text-xs font-medium text-lebi-ink-muted uppercase tracking-wide">{t("settings.workspace")}</h3>
           <ReadOnlyField label={t("settings.root")} value={config.workspaceRoot} />
-          <p className="text-[11px] text-gray-400">{t("settings.workspaceHelp")}</p>
+          <p className="text-[11px] text-lebi-ink-muted">{t("settings.workspaceHelp")}</p>
+        </section>
+
+        <section className="space-y-3 border-t border-lebi-line pt-4">
+          <button
+            type="button"
+            onClick={() => setShowAdvanced((v) => !v)}
+            className="flex items-center gap-1.5 text-xs font-medium text-lebi-ink-muted hover:text-lebi-ink uppercase tracking-wide"
+          >
+            {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            {t("settings.advanced")}
+          </button>
+
+          {showAdvanced && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-2 gap-4">
+                <TextField
+                  label={t("settings.maxTokens")}
+                  value={form.maxTokens}
+                  onChange={(v) => update("maxTokens", v)}
+                  type="number"
+                />
+                <TextField
+                  label={t("settings.modelLimit")}
+                  value={form.contextModelLimit}
+                  onChange={(v) => update("contextModelLimit", v)}
+                  type="number"
+                />
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-xs font-medium text-lebi-ink-muted uppercase tracking-wide">
+                  {t("settings.reflection")}
+                </h3>
+                <div className="grid grid-cols-2 gap-4">
+                  <TextField
+                    label={t("settings.minTurns")}
+                    value={form.reflectMinTurns}
+                    onChange={(v) => update("reflectMinTurns", v)}
+                    type="number"
+                  />
+                  <div className="flex items-end pb-1">
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={form.reflectAutoAcceptMemories}
+                        onChange={(e) => update("reflectAutoAcceptMemories", e.target.checked)}
+                      />
+                      {t("settings.autoAcceptMemories")}
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-xs font-medium text-lebi-ink-muted uppercase tracking-wide">
+                  {t("settings.toolPermissions")}
+                </h3>
+                <p className="text-xs text-lebi-ink-muted">{t("settings.permissionHelp")}</p>
+                <RuleList
+                  label={t("settings.allow")}
+                  tone="green"
+                  rules={form.permissionsAllow}
+                  onChange={(rules) => update("permissionsAllow", rules)}
+                />
+                <RuleList
+                  label={t("settings.deny")}
+                  tone="red"
+                  rules={form.permissionsDeny}
+                  onChange={(rules) => update("permissionsDeny", rules)}
+                />
+              </div>
+            </div>
+          )}
         </section>
       </div>
     </div>
@@ -279,6 +341,7 @@ export function SettingsPanel() {
 }
 
 interface TextFieldProps {
+  id?: string;
   label: string;
   value: string;
   onChange: (v: string) => void;
@@ -287,16 +350,25 @@ interface TextFieldProps {
   className?: string;
 }
 
-function TextField({ label, value, onChange, placeholder, type = "text", className = "" }: TextFieldProps) {
+function TextField({
+  id,
+  label,
+  value,
+  onChange,
+  placeholder,
+  type = "text",
+  className = "",
+}: TextFieldProps) {
   return (
     <div className={className}>
-      <label className="block text-xs text-gray-500 mb-1">{label}</label>
+      <label className="block text-xs text-lebi-ink-muted mb-1">{label}</label>
       <input
+        id={id}
         type={type}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="w-full px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+        className="w-full px-3 py-1.5 text-sm rounded-md border border-lebi-line bg-lebi-surface font-mono focus:outline-none focus:ring-2 focus:ring-lebi-primary/30"
       />
     </div>
   );
@@ -312,11 +384,11 @@ interface SelectFieldProps {
 function SelectField({ label, value, onChange, options }: SelectFieldProps) {
   return (
     <div>
-      <label className="block text-xs text-gray-500 mb-1">{label}</label>
+      <label className="block text-xs text-lebi-ink-muted mb-1">{label}</label>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        className="w-full px-3 py-1.5 text-sm rounded-md border border-lebi-line bg-lebi-surface focus:outline-none focus:ring-2 focus:ring-lebi-primary/30"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -331,8 +403,8 @@ function SelectField({ label, value, onChange, options }: SelectFieldProps) {
 function ReadOnlyField({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <label className="block text-xs text-gray-500 mb-1">{label}</label>
-      <div className="px-3 py-1.5 text-sm rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 font-mono break-all">
+      <label className="block text-xs text-lebi-ink-muted mb-1">{label}</label>
+      <div className="px-3 py-1.5 text-sm rounded-md border border-lebi-line bg-lebi-paper font-mono break-all">
         {value}
       </div>
     </div>
@@ -369,7 +441,7 @@ function RuleList({ label, tone, rules, onChange }: RuleListProps) {
 
   return (
     <div>
-      <label className="block text-xs text-gray-500 mb-1">{label}</label>
+      <label className="block text-xs text-lebi-ink-muted mb-1">{label}</label>
       <div className="space-y-1.5">
         {rules.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -402,12 +474,12 @@ function RuleList({ label, tone, rules, onChange }: RuleListProps) {
               }
             }}
             placeholder={`e.g. ${tone === "green" ? "read" : "bash:rm *"}`}
-            className="flex-1 px-2.5 py-1 text-xs rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="flex-1 px-2.5 py-1 text-xs rounded-md border border-lebi-line bg-lebi-surface font-mono focus:outline-none focus:ring-2 focus:ring-lebi-primary/30"
           />
           <button
             onClick={add}
             disabled={!draft.trim()}
-            className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-lebi-line hover:bg-lebi-paper disabled:opacity-50"
           >
             <Plus size={11} />
             {t("settings.add")}

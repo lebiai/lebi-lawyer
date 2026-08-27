@@ -49,6 +49,33 @@ pub fn is_dangerous_tool(name: &str, tools: &[ToolSpec]) -> bool {
         .unwrap_or(true)
 }
 
+/// User-facing hint when the model hit max_tokens mid tool-argument generation.
+fn truncated_tool_hint(name: &str) -> String {
+    match name {
+        "file_template_render" => {
+            "工具参数被截断（生成 file_template_render 参数时超出长度限制）。\n\
+             正确做法：\n\
+             1) values 只放短字段（主题/时间/地点/人员）；\n\
+             2) 长「会议内容/待办」先 write 到 documents/generated/_fill/正文.md；\n\
+             3) 再调用 file_template_render(name=模板名, content_path=\"documents/generated/_fill/正文.md\", values={{...短字段}})。\n\
+             不要把整篇纪要贴进 content_markdown 或 values。"
+                .into()
+        }
+        "write" | "edit" => format!(
+            "工具参数被截断（生成 {name} 参数时超出长度限制）。\n\
+             正确做法：先 write 短骨架，再用 edit 分段追加；不要一次写入超长正文。"
+        ),
+        "knowledge_save" => {
+            "工具参数被截断。知识入库请用界面「保存到知识库」；或只保存短规则卡片，勿把长报告塞进工具参数。"
+                .into()
+        }
+        other => format!(
+            "工具参数被截断（生成 {other} 参数时超出长度限制）。\n\
+             请缩短参数：大段正文先 write 到工作区文件，再引用路径；或拆成多次较小的工具调用。"
+        ),
+    }
+}
+
 /// Produce a human-readable one-liner summarizing what a tool call will do.
 pub fn tool_call_summary(name: &str, input: &serde_json::Value) -> String {
     let key_field = match name {
@@ -113,10 +140,7 @@ fn flush_with_cancel_pairing(
         });
     }
     if !tool_results.is_empty() {
-        messages.push(Message {
-            role: Role::User,
-            content: tool_results,
-        });
+        messages.push(Message::new(Role::User, tool_results));
     }
 }
 
@@ -158,6 +182,14 @@ impl Default for TurnConfig {
 pub struct TurnOutput {
     pub new_messages: Vec<Message>,
     pub usage: Usage,
+    /// Last non-cancel model stop reason observed in this turn.
+    pub stop_reason: StopReason,
+}
+
+impl TurnOutput {
+    pub fn hit_max_tokens(&self) -> bool {
+        self.stop_reason == StopReason::MaxTokens
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -187,6 +219,7 @@ where
     // we do one final tool-less turn so the user isn't left with dangling tool
     // results and no answer.
     let mut hit_round_cap = true;
+    let mut last_stop_reason = StopReason::Other;
 
     for _round in 0..config.max_tool_rounds {
         let req = CompletionRequest {
@@ -220,6 +253,7 @@ where
                     return Ok(TurnOutput {
                         new_messages,
                         usage: cumulative_usage,
+                        stop_reason: StopReason::Other,
                     });
                 }
                 ev = stream.next() => {
@@ -267,11 +301,9 @@ where
         cumulative_usage.cache_read_tokens += resp.usage.cache_read_tokens;
         cumulative_usage.cache_creation_tokens += resp.usage.cache_creation_tokens;
 
-        let assistant_msg = Message {
-            role: Role::Assistant,
-            content: resp.content.clone(),
-        };
+        let assistant_msg = Message::new(Role::Assistant, resp.content.clone());
         messages.push(assistant_msg);
+        last_stop_reason = resp.stop_reason;
 
         // Pre-fill placeholder tool_results for truncated tool_use blocks so
         // they get paired in the same User message as the real tool results.
@@ -282,10 +314,11 @@ where
         for block in &resp.content {
             if let ContentBlock::ToolUse { id, name, .. } = block {
                 if resp.truncated_tool_ids.contains(id) {
-                    let msg = format!(
-                        "Tool call truncated: output exceeded token limit while generating \
-                         arguments for '{}'. Retry with shorter content or break into smaller steps.",
-                        name
+                    let msg = truncated_tool_hint(name);
+                    tracing::error!(
+                        tool = %name,
+                        tool_use_id = %id,
+                        "tool call arguments truncated (max_tokens mid-JSON)"
                     );
                     tool_results.push(ContentBlock::ToolResult {
                         tool_use_id: id.clone(),
@@ -305,10 +338,7 @@ where
             // Flush any truncation placeholders even on non-tool_use stop, so
             // the assistant message's tool_use blocks aren't left orphaned.
             if !tool_results.is_empty() {
-                messages.push(Message {
-                    role: Role::User,
-                    content: tool_results,
-                });
+                messages.push(Message::new(Role::User, tool_results));
             }
             hit_round_cap = false;
             break;
@@ -332,10 +362,7 @@ where
             // All tool_use blocks were truncated, or none existed. If we have
             // placeholder results, flush them and let the model retry.
             if !tool_results.is_empty() {
-                messages.push(Message {
-                    role: Role::User,
-                    content: tool_results,
-                });
+                messages.push(Message::new(Role::User, tool_results));
                 continue;
             }
             tracing::warn!("stop_reason=tool_use but no tool_use blocks");
@@ -358,6 +385,7 @@ where
 
             match config.permissions.check(&name, &input) {
                 Permission::Deny => {
+                    tracing::warn!(tool = %name, %id, "tool denied by permission rule");
                     tool_results.push(ContentBlock::ToolResult {
                         tool_use_id: id.clone(),
                         content: "Tool call denied by permission rule.".into(),
@@ -370,12 +398,15 @@ where
                     });
                 }
                 Permission::Allow => {
+                    tracing::debug!(tool = %name, %id, "tool auto-allowed");
                     safe_calls.push((id, name, input));
                 }
                 Permission::Prompt if is_dangerous_tool(&name, tools) => {
+                    tracing::info!(tool = %name, %id, "tool requires user confirmation");
                     confirm_calls.push((id, name, input));
                 }
                 Permission::Prompt => {
+                    tracing::debug!(tool = %name, %id, "tool prompt but not dangerous — execute");
                     safe_calls.push((id, name, input));
                 }
             }
@@ -386,12 +417,25 @@ where
             let futs = safe_calls.into_iter().map(|(id, name, input)| {
                 let on_event = &on_event;
                 async move {
+                    tracing::debug!(tool = %name, %id, "tool exec start");
                     let outcome = match host.call(&name, input).await {
-                        Ok(o) => o,
-                        Err(e) => ToolCallOutcome {
-                            content: format!("tool call failed: {e}"),
-                            is_error: true,
-                        },
+                        Ok(o) => {
+                            tracing::info!(
+                                tool = %name,
+                                %id,
+                                is_error = o.is_error,
+                                result_len = o.content.len(),
+                                "tool exec done"
+                            );
+                            o
+                        }
+                        Err(e) => {
+                            tracing::error!(tool = %name, %id, error = %e, "tool exec error");
+                            ToolCallOutcome {
+                                content: format!("tool call failed: {e}"),
+                                is_error: true,
+                            }
+                        }
                     };
                     on_event(TurnEvent::ToolUseResult {
                         id: id.clone(),
@@ -415,6 +459,7 @@ where
                     return Ok(TurnOutput {
                         new_messages,
                         usage: cumulative_usage,
+                        stop_reason: StopReason::Other,
                     });
                 }
                 results = parallel => {
@@ -456,6 +501,7 @@ where
                         return Ok(TurnOutput {
                             new_messages,
                             usage: cumulative_usage,
+                            stop_reason: StopReason::Other,
                         });
                     }
                     r = reply_rx => r,
@@ -505,10 +551,7 @@ where
             });
         }
 
-        let result_msg = Message {
-            role: Role::User,
-            content: tool_results,
-        };
+        let result_msg = Message::new(Role::User, tool_results);
         messages.push(result_msg);
     }
 
@@ -570,10 +613,7 @@ where
                     cumulative_usage.output_tokens += resp.usage.output_tokens;
                     cumulative_usage.cache_read_tokens += resp.usage.cache_read_tokens;
                     cumulative_usage.cache_creation_tokens += resp.usage.cache_creation_tokens;
-                    messages.push(Message {
-                        role: Role::Assistant,
-                        content: resp.content,
-                    });
+                    messages.push(Message::new(Role::Assistant, resp.content));
                 }
             }
             Err(e) => {
@@ -588,5 +628,6 @@ where
     Ok(TurnOutput {
         new_messages,
         usage: cumulative_usage,
+        stop_reason: last_stop_reason,
     })
 }

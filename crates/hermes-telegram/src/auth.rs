@@ -17,8 +17,7 @@ pub struct StoredCreds {
 
 impl StoredCreds {
     pub fn default_path() -> Result<PathBuf> {
-        let home = dirs::home_dir().context("resolving $HOME")?;
-        Ok(home.join(".small-rust-hermes").join("telegram.toml"))
+        Ok(hermes_core::data_path("telegram.toml"))
     }
 
     /// Load credentials from `path`. Returns `Ok(None)` if the file does not

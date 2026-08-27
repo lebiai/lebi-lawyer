@@ -1,0 +1,24 @@
+[package]
+name = "hermes-templates"
+version.workspace = true
+edition.workspace = true
+description = "Writing template engine: store, render, validate templates with variables"
+
+[dependencies]
+hermes-core = { workspace = true }
+tokio = { workspace = true, features = ["fs"] }
+serde = { workspace = true, features = ["derive"] }
+serde_yaml = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+hermes-store = { workspace = true }
+regex-lite = "0.1"
+dirs = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

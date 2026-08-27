@@ -294,9 +294,7 @@ impl UserState {
 fn user_session_dir(channel: &str, user_id: &str) -> Result<PathBuf> {
     let home = dirs::home_dir().context("resolving $HOME")?;
     let safe = sanitize_user_id(user_id);
-    Ok(home
-        .join(".small-rust-hermes")
-        .join("sessions")
+    Ok(hermes_core::data_path("sessions")
         .join(channel)
         .join(safe))
 }

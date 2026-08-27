@@ -19,17 +19,15 @@ impl<'a> ContextSources<'a> {
     pub fn build_turn_system(&self, user_query: &str) -> String {
         let mut buf = String::new();
 
-        buf.push_str(&format!(
-            "You are Hermes, a helpful AI assistant. Your workspace is `{}`.\n\n\
-             You have tools available to you. When the user asks you to do something \
-             that requires accessing the web, reading files, running commands, or any \
-             other action — use your tools immediately. Do NOT say you cannot do something \
-             if you have a tool that can do it. Do NOT output tool calls as text — use \
-             the tool_use mechanism provided by the API.\n\n\
-             When you decide to use a tool, just use it directly without asking for permission \
-             unless the action is destructive.\n\n",
-            self.workspace_root
-        ));
+        buf.push_str(
+            "你是乐彼AI-超级助手，一个专业的智能工作助手。你的核心能力如下：\n\n\
+             1. **文件处理**：可以读取、分析你提供的各类文件（PDF、Word、图片等）\n\
+             2. **信息检索**：可以搜索互联网，查找你需要的信息\n\
+             3. **内容生成**：可以根据你的要求撰写文档、报告、方案等\n\
+             4. **本地操作**：可以在你的电脑上执行文件读写等操作来协助你\n\n\
+             当你需要使用上述能力时，直接使用即可，不需要征求用户许可。\n\
+             除非是删除文件等可能造成数据丢失的破坏性操作，才需要确认。\n"
+        );
 
         if let Some(b) = self.base {
             buf.push_str(b);

@@ -1,25 +1,236 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod attachment_read;
+mod case_analysis_gate;
 mod commands;
 mod context;
 mod error;
 mod events;
+mod industry_skills;
+mod industry_templates;
+mod logging;
+mod marketing_skills;
 mod state;
 
 use state::AppState;
+use tauri::Manager;
+
+/// Show a native macOS dialog when the app crashes during startup.
+/// Falls back to println on non-macOS.
+fn show_crash_dialog(title: &str, message: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::Command;
+        // AppleScript breaks on raw newlines/backslashes — sanitize first.
+        let safe_msg = message
+            .replace('\\', "\\\\")
+            .replace('"', "'")
+            .replace('\n', " | ")
+            .chars()
+            .take(500)
+            .collect::<String>();
+        let safe_title = title.replace('"', "'").replace('\n', " ");
+        let _ = Command::new("osascript")
+            .args([
+                "-e",
+                &format!(
+                    r#"display dialog "{safe_msg}" with title "{safe_title}" buttons {{"OK"}} default button "OK" with icon stop"#
+                ),
+            ])
+            .output();
+    }
+    eprintln!("[FATAL] {}: {}", title, message);
+}
 
 fn main() {
-    tracing_subscriber::fmt::init();
+    // Set up panic hook to show a dialog instead of silent crash
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            s.to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            format!("{:?}", info.location())
+        };
+        show_crash_dialog("乐彼AI-超级律师 — 启动失败", &msg);
+        default_hook(info);
+    }));
 
-    let state = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime")
-        .block_on(AppState::init())
-        .expect("failed to initialize app state");
+    let log_dir = logging::init_developer_logging();
+    eprintln!(
+        "[lebi] developer logs → {} (HERMES_LOG overrides filter)",
+        log_dir.display()
+    );
 
+    // Fail fast with a clear dialog if the frontend was never built.
+    {
+        let index = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/dist/index.html");
+        let app_js = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/dist/assets/app.js");
+        tracing::info!(
+            exists = index.exists(),
+            path = %index.display(),
+            "frontend index.html"
+        );
+        tracing::info!(
+            exists = app_js.exists(),
+            path = %app_js.display(),
+            "frontend app.js"
+        );
+        eprintln!(
+            "[lebi] frontend index exists={} path={}",
+            index.exists(),
+            index.display()
+        );
+        eprintln!(
+            "[lebi] frontend app.js exists={} path={}",
+            app_js.exists(),
+            app_js.display()
+        );
+        if !index.exists() || !app_js.exists() {
+            let msg = format!(
+                "前端界面文件缺失，窗口会白屏。\n\n请在项目里执行：\n  cd crates/hermes-gui/ui && npm install && npm run build\n\n然后重新运行 cargo run -p hermes-gui\n\nindex: {}\napp.js: {}",
+                index.display(),
+                app_js.display()
+            );
+            show_crash_dialog("乐彼AI-超级律师 — 前端未构建", &msg);
+            eprintln!("{msg}");
+            std::process::exit(1);
+        }
+    }
+
+    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            tracing::error!(error = %e, "tokio runtime failed");
+            let msg = format!("Tokio 运行时创建失败: {}", e);
+            show_crash_dialog("乐彼AI-超级律师 — 启动失败", &msg);
+            eprintln!("{}", msg);
+            std::process::exit(1);
+        }
+    };
+
+    tracing::info!("starting tauri builder");
     tauri::Builder::default()
-        .manage(state)
+        .setup(move |app| {
+            // Phase C: resolve 法规库 from Tauri $RESOURCE before AppState init
+            let mut corpus_extras: Vec<std::path::PathBuf> = Vec::new();
+            match app.path().resource_dir() {
+                Ok(dir) => {
+                    let p = dir.join("law-corpus.sqlite");
+                    tracing::info!(
+                        resource_dir = %dir.display(),
+                        corpus_exists = p.is_file(),
+                        "tauri resource_dir"
+                    );
+                    eprintln!(
+                        "[lebi] resource_dir={} law-corpus.sqlite exists={}",
+                        dir.display(),
+                        p.is_file()
+                    );
+                    corpus_extras.push(p);
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "tauri resource_dir unavailable");
+                }
+            }
+
+            let state = match rt.block_on(AppState::init_with_corpus_extras(&corpus_extras)) {
+                Ok(s) => {
+                    tracing::info!(
+                        law_corpus = s.law_corpus.is_some(),
+                        "AppState::init ok"
+                    );
+                    s
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "AppState::init failed");
+                    let msg = format!(
+                        "初始化失败: {}\n\n请检查数据目录下的 config.toml（默认 ~/.lebi-superlawyer/config.toml，可用 HERMES_DATA_DIR 覆盖）。",
+                        e
+                    );
+                    show_crash_dialog("乐彼AI-超级律师 — 启动失败", &msg);
+                    eprintln!("{msg}");
+                    return Err(e.into());
+                }
+            };
+            app.manage(state);
+
+            if let Some(window) = app.get_webview_window("main") {
+                // Force load built assets (ui/dist) via tauri:// protocol.
+                // Without this, debug builds that still had devUrl tried http://localhost:5173
+                // and produced a blank window when Vite was not running.
+                match window.url() {
+                    Ok(url) => {
+                        tracing::info!(%url, "initial webview url");
+                        eprintln!("[lebi] initial webview url = {url}");
+                        if url.scheme() == "http" || url.scheme() == "https" {
+                            if let Ok(host) = url.host_str().ok_or(()) {
+                                if host == "localhost" || host == "127.0.0.1" {
+                                    tracing::warn!(
+                                        "refusing localhost dev server; navigate tauri://localhost/"
+                                    );
+                                    eprintln!(
+                                        "[lebi] refusing localhost dev server; navigating to tauri://localhost/"
+                                    );
+                                    if let Ok(app_url) = "tauri://localhost/".parse() {
+                                        let _ = window.navigate(app_url);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "could not read webview url");
+                        eprintln!("[lebi] could not read webview url: {e}");
+                    }
+                }
+
+                let _ = window.set_title(hermes_core::PRODUCT_NAME_ZH);
+                #[cfg(debug_assertions)]
+                {
+                    window.open_devtools();
+                }
+                let _ = window.show();
+                let _ = window.set_focus();
+
+                if std::env::var("LEBI_UI_DIAG").ok().as_deref() == Some("1") {
+                    eprintln!("[lebi] LEBI_UI_DIAG=1 → diag.html");
+                    let _ = window.eval("window.location.replace('diag.html')");
+                } else {
+                    let _ = window.eval(
+                        r#"
+                        setTimeout(function () {
+                          try {
+                            var root = document.getElementById('root');
+                            var mounted = window.__LEBI_UI_MOUNTED__;
+                            var href = String(location.href || '');
+                            if (href.indexOf('localhost:5173') !== -1 || href.indexOf('127.0.0.1:5173') !== -1) {
+                              document.body.style.background = '#fef2f2';
+                              document.body.innerHTML =
+                                '<div style="font-family:system-ui;padding:2rem;color:#991b1b;max-width:28rem;margin:10vh auto">' +
+                                '<h1 style="font-size:1.2rem">连错了地址：Vite 5173</h1>' +
+                                '<p>当前页在尝试打开开发服务器，但 5173 未启动，所以白屏。</p>' +
+                                '<p>请完全退出后重新 <code>cargo run -p hermes-gui</code>（已改为默认加载 ui/dist）。</p>' +
+                                '<p style="font-size:12px;color:#64748b">' + href + '</p></div>';
+                              return;
+                            }
+                            if (root && root.childNodes.length === 0 && !mounted) {
+                              document.body.style.background = '#fef2f2';
+                              document.body.innerHTML =
+                                '<div style="font-family:system-ui;padding:2rem;max-width:28rem;margin:10vh auto;color:#991b1b">' +
+                                '<h1 style="font-size:1.2rem">界面未加载</h1>' +
+                                '<p>请先执行：<code>cd crates/hermes-gui/ui && npm run build</code> 再启动。</p>' +
+                                '<p style="font-size:12px;color:#64748b">location: ' + href + '</p></div>';
+                            }
+                          } catch (e) { console.error(e); }
+                        }, 3500);
+                        "#,
+                    );
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::chat::send_message,
             commands::chat::cancel_stream,
@@ -28,6 +239,7 @@ fn main() {
             commands::session::new_session,
             commands::session::load_session,
             commands::session::delete_session,
+            commands::session::rename_session,
             commands::memory::list_memories,
             commands::memory::create_memory,
             commands::memory::delete_memory,
@@ -36,10 +248,62 @@ fn main() {
             commands::skills::get_skill,
             commands::skills::save_skill,
             commands::skills::delete_skill,
+            commands::skills::refresh_skills,
+            commands::skills::install_marketing_skills,
+            commands::knowledge::list_knowledge,
+            commands::knowledge::delete_knowledge,
+            commands::knowledge::persist_case_analysis,
+            commands::knowledge::preview_case_persist,
+            commands::knowledge::commit_case_persist,
+            commands::knowledge::playbook_list_suggestions,
+            commands::knowledge::playbook_confirm,
+            commands::knowledge::playbook_list_saved,
+            commands::statute::statute_status,
+            commands::statute::statute_ui_search,
+            commands::statute::statute_ui_get,
+            commands::statute::statute_ui_list_laws,
+            commands::statute::statute_ui_list_articles,
+            commands::statute::statute_ui_get_law,
             commands::mcp::list_mcp_tools,
             commands::mcp::list_mcp_servers,
             commands::config::get_config,
             commands::config::update_config,
+            commands::config::complete_setup,
+            commands::config::clear_api_key,
+            commands::license::get_license_status,
+            commands::license::apply_license,
+            commands::license::mark_license_nudge_seen,
+            commands::license::license_dev_tools_enabled,
+            commands::license::license_dev_has_backup,
+            commands::license::license_dev_simulate_expired,
+            commands::license::license_dev_restore_backup,
+            commands::update::app_version,
+            commands::update::check_for_update,
+            commands::export::export_to_docx,
+            commands::export::open_path,
+            commands::export::reveal_in_folder,
+            commands::files::files_workspace_info,
+            commands::files::files_list,
+            commands::files::files_tree,
+            commands::files::files_info,
+            commands::files::files_preview,
+            commands::files::files_search,
+            commands::files::files_mkdir,
+            commands::files::files_rename,
+            commands::files::files_copy,
+            commands::files::files_delete,
+            commands::files::files_as_attachment,
+            commands::files::files_write_bytes,
+            commands::files::files_reveal,
+            commands::templates::templates_list,
+            commands::templates::templates_get,
+            commands::file_templates::file_templates_list,
+            commands::file_templates::file_templates_get,
+            commands::file_templates::file_templates_import_bytes,
+            commands::file_templates::file_templates_import_from_workspace,
+            commands::file_templates::file_templates_rename,
+            commands::file_templates::file_templates_delete,
+            commands::file_templates::file_templates_render,
             commands::reflect::run_reflection,
             commands::reflect::accept_skill_candidate,
             commands::reflect::accept_memory_candidate,

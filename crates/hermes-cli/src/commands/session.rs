@@ -6,10 +6,7 @@ use anyhow::{Context, Result};
 use hermes_core::{ContentBlock, Role};
 
 pub fn list(limit: usize) -> Result<()> {
-    let dir = dirs::home_dir()
-        .context("resolving $HOME")?
-        .join(".small-rust-hermes")
-        .join("sessions");
+    let dir = hermes_core::data_path("sessions");
     let paths = hermes_store::list_sessions(&dir)
         .map_err(|e| anyhow::anyhow!("listing sessions: {e}"))?;
     if paths.is_empty() {

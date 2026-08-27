@@ -188,24 +188,13 @@ fn build_micro_prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hermes_core::{ContentBlock, Role};
 
     fn user_msg(text: &str) -> Message {
-        Message {
-            role: Role::User,
-            content: vec![ContentBlock::Text {
-                text: text.to_string(),
-            }],
-        }
+        Message::user_text(text)
     }
 
     fn assistant_msg(text: &str) -> Message {
-        Message {
-            role: Role::Assistant,
-            content: vec![ContentBlock::Text {
-                text: text.to_string(),
-            }],
-        }
+        Message::assistant_text(text)
     }
 
     #[test]

@@ -1,0 +1,27 @@
+[package]
+name = "hermes-convert"
+version = "0.1.0"
+edition.workspace = true
+description = "File conversion engine: DOCX/PDF → Markdown + classification"
+
+[dependencies]
+anyhow = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+serde_yaml = "0.9"
+chrono = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+pulldown-cmark = "0.13"
+zip = "2"
+quick-xml = "0.37"
+pdf-extract = "0.12"
+file-format = "0.16"
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true, features = ["fs", "process"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3"

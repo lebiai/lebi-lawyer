@@ -113,8 +113,7 @@ fn content_block_to_data(block: &hermes_core::ContentBlock) -> ContentBlockData 
 }
 
 pub async fn list_sessions() -> Result<Json<Vec<SessionSummary>>, ApiError> {
-    let home = dirs::home_dir().ok_or_else(|| ApiError::Internal("no $HOME".into()))?;
-    let sessions_dir = home.join(".small-rust-hermes").join("sessions");
+    let sessions_dir = hermes_core::data_path("sessions");
     if !sessions_dir.exists() {
         return Ok(Json(Vec::new()));
     }
@@ -173,12 +172,7 @@ pub async fn new_session(State(state): State<Arc<AppState>>) -> Result<Json<Sess
 
     let id = meta.id.clone();
     let created_at = meta.created_at.to_rfc3339();
-    let session = Session {
-        meta,
-        messages: Vec::new(),
-        total_input_tokens: 0,
-        total_output_tokens: 0,
-    };
+    let session = Session::new(meta);
     state.sessions.lock().await.insert(
         id.clone(),
         ActiveSession {

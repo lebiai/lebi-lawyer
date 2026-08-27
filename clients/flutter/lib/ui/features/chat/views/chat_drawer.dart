@@ -5,6 +5,8 @@ import 'package:hermes_app/ui/features/chat/view_models/chat_providers.dart';
 import 'package:hermes_app/ui/features/chat/view_models/sessions_providers.dart';
 import 'package:hermes_app/ui/features/connection/view_models/connection_providers.dart';
 import 'package:hermes_app/ui/features/settings/views/settings_screen.dart';
+import 'package:hermes_app/ui/features/files/views/file_explorer_screen.dart';
+import 'package:hermes_app/ui/features/templates/views/template_list_screen.dart';
 import 'package:hermes_app/ui/theme/app_dimensions.dart';
 import 'package:hermes_app/ui/widgets/brand_mark.dart';
 import 'package:hermes_app/ui/widgets/status_dot.dart';
@@ -140,6 +142,32 @@ class ChatDrawer extends ConsumerWidget {
               ),
             ),
             const Divider(),
+            // ---- Files & Templates ------------------------------------
+            ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title: const Text('文件管理'),
+              trailing: const Icon(Icons.chevron_right, size: 20),
+              onTap: () {
+                Navigator.of(context).pop();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const FileExplorerScreen()),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.auto_stories_outlined),
+              title: const Text('模板库'),
+              trailing: const Icon(Icons.chevron_right, size: 20),
+              onTap: () {
+                Navigator.of(context).pop();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const TemplateListScreen()),
+                );
+              },
+            ),
+            const Divider(height: 4),
             // ---- Footer ------------------------------------------------
             ListTile(
               leading: const Icon(Icons.settings_outlined),

@@ -11,7 +11,7 @@
 //! cleaned markdown (no LLM extraction) and `web_search` uses the scraper
 //! backend, both with a default cache TTL.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use hermes_core::LlmProvider;
@@ -42,11 +42,14 @@ impl SearchBackend {
     }
 }
 
-/// Runtime wiring for the web tools. Cheap to clone the `Arc<dyn LlmProvider>`.
+/// Runtime wiring for the web tools.
+///
+/// `extract_provider` is behind `RwLock` so the GUI can hot-swap the LLM client
+/// after first-run API key setup without rebuilding the tool host.
 pub struct WebToolsContext {
     /// Provider used for `web_fetch` prompt-extraction. Normally the same
     /// provider instance the main loop uses.
-    pub extract_provider: Arc<dyn LlmProvider>,
+    pub extract_provider: Arc<RwLock<Arc<dyn LlmProvider>>>,
     /// Model id for extraction requests. Empty string → the provider's own
     /// default model (both providers honour a non-empty `req.model` and fall
     /// back to their constructed model when it is empty).
@@ -88,4 +91,34 @@ impl WebToolsContext {
 pub fn ttl_or_default(ctx: Option<&WebToolsContext>) -> Duration {
     ctx.map(|c| c.cache_ttl())
         .unwrap_or_else(|| Duration::from_secs(DEFAULT_CACHE_TTL_SECS))
+}
+
+/// Stable marker so the GUI and the model treat web excerpts as unverified.
+pub const WEB_UNVERIFIED_MARKER: &str = "【网页·未核验】";
+
+const WEB_UNVERIFIED_BANNER: &str =
+    "【网页·未核验】公开网络摘录，真实性未经核验；不得作为本案事实或官方规范。\n\n";
+
+/// Prefix successful web_search / web_fetch payloads. Idempotent.
+pub fn mark_unverified(content: impl AsRef<str>) -> String {
+    let c = content.as_ref();
+    if c.contains(WEB_UNVERIFIED_MARKER) {
+        c.to_string()
+    } else {
+        format!("{WEB_UNVERIFIED_BANNER}{c}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mark_unverified_prefixes_once() {
+        let once = mark_unverified("title: example");
+        assert!(once.starts_with(WEB_UNVERIFIED_MARKER));
+        let twice = mark_unverified(&once);
+        assert_eq!(once.matches(WEB_UNVERIFIED_MARKER).count(), 1);
+        assert_eq!(twice.matches(WEB_UNVERIFIED_MARKER).count(), 1);
+    }
 }

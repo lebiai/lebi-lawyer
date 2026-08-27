@@ -23,6 +23,26 @@ use hermes_core::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Maximum HTTP retry attempts for transient failures (5xx / 429 / network).
+const RETRY_ATTEMPTS: usize = 3;
+
+/// Returns true for transient HTTP statuses that warrant a retry.
+fn is_retriable_status(status: reqwest::StatusCode) -> bool {
+    status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+}
+
+/// Backoff for attempt  (0-based): 500ms, 1500ms, 4500ms — plus small jitter.
+fn backoff_delay(attempt: usize) -> Duration {
+    let base_ms = 500_u64 * 3u64.pow(attempt as u32);
+    // jitter: 0..=base_ms/4, derived deterministically from current nanos.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64)
+        .unwrap_or(0);
+    let jitter = nanos % (base_ms / 4).max(1);
+    Duration::from_millis(base_ms + jitter)
+}
+
 #[derive(Clone)]
 pub struct OpenAiProvider {
     inner: Arc<Inner>,
@@ -65,22 +85,7 @@ impl LlmProvider for OpenAiProvider {
         let url = format!("{}/chat/completions", self.inner.base_url);
         tracing::debug!(url = %url, "openai request");
 
-        let resp = self
-            .inner
-            .client
-            .post(&url)
-            .header("authorization", format!("Bearer {}", self.inner.api_key))
-            .header("content-type", "application/json")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| Error::Provider(format!("http send: {e}")))?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(Error::Provider(format!("HTTP {status}: {text}")));
-        }
+        let resp = self.send_with_retry(&url, &body, false).await?;
 
         let parsed: ChatResponse = resp
             .json()
@@ -111,25 +116,84 @@ impl LlmProvider for OpenAiProvider {
         let body = build_request_body(&self.inner.default_model, &req, true);
         let url = format!("{}/chat/completions", self.inner.base_url);
 
-        let resp = self
-            .inner
-            .client
-            .post(&url)
-            .header("authorization", format!("Bearer {}", self.inner.api_key))
-            .header("content-type", "application/json")
-            .header("accept", "text/event-stream")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| Error::Provider(format!("http send: {e}")))?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(Error::Provider(format!("HTTP {status}: {text}")));
-        }
+        let resp = self.send_with_retry(&url, &body, true).await?;
 
         Ok(Box::pin(parse_openai_stream(resp.bytes_stream().boxed())))
+    }
+}
+
+
+impl OpenAiProvider {
+    /// POST `body` to `url`, retrying on transient errors. `streaming=true`
+    /// adds the `accept: text/event-stream` header. Returns the successful
+    /// response — caller is responsible for decoding it.
+    async fn send_with_retry(
+        &self,
+        url: &str,
+        body: &ChatRequest,
+        streaming: bool,
+    ) -> Result<reqwest::Response> {
+        let mut last_err: Option<String> = None;
+        for attempt in 0..=RETRY_ATTEMPTS {
+            if attempt > 0 {
+                tracing::debug!(attempt, "openai retry");
+            }
+            let mut req = self
+                .inner
+                .client
+                .post(url)
+                .header("authorization", format!("Bearer {}", self.inner.api_key))
+                .header("content-type", "application/json");
+            if streaming {
+                req = req.header("accept", "text/event-stream");
+            }
+            let send_res = req.json(body).send().await;
+
+            match send_res {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if status.is_success() {
+                        return Ok(resp);
+                    }
+                    if is_retriable_status(status) && attempt < RETRY_ATTEMPTS {
+                        let delay = backoff_delay(attempt);
+                        let text = resp.text().await.unwrap_or_default();
+                        tracing::warn!(
+                            attempt,
+                            status = %status,
+                            delay_ms = delay.as_millis(),
+                            "openai transient error, retrying"
+                        );
+                        last_err = Some(format!("HTTP {status}: {text}"));
+                        tokio::time::sleep(delay).await;
+                        continue;
+                    }
+                    let text = resp.text().await.unwrap_or_default();
+                    return Err(Error::Provider(format!("HTTP {status}: {text}")));
+                }
+                Err(e) => {
+                    if attempt < RETRY_ATTEMPTS {
+                        let delay = backoff_delay(attempt);
+                        tracing::warn!(
+                            attempt,
+                            error = %e,
+                            delay_ms = delay.as_millis(),
+                            "openai network error, retrying"
+                        );
+                        last_err = Some(format!("http send: {e}"));
+                        tokio::time::sleep(delay).await;
+                        continue;
+                    }
+                    return Err(Error::Provider(format!("http send: {e}")));
+                }
+            }
+        }
+
+        Err(Error::Provider(format!(
+            "openai request failed after {max} attempts: {last}",
+            max = RETRY_ATTEMPTS + 1,
+            last = last_err.as_deref().unwrap_or("unknown error")
+        )))
     }
 }
 
@@ -668,9 +732,9 @@ mod tests {
 
     #[test]
     fn translate_user_with_tool_results() {
-        let m = Message {
-            role: Role::User,
-            content: vec![
+        let m = Message::new(
+            Role::User,
+            vec![
                 ContentBlock::ToolResult {
                     tool_use_id: "t1".into(),
                     content: "ok".into(),
@@ -682,7 +746,7 @@ mod tests {
                     is_error: true,
                 },
             ],
-        };
+        );
         let out = translate_outbound(&m);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].role, "tool");
@@ -695,9 +759,9 @@ mod tests {
 
     #[test]
     fn translate_assistant_with_tool_use() {
-        let m = Message {
-            role: Role::Assistant,
-            content: vec![
+        let m = Message::new(
+            Role::Assistant,
+            vec![
                 ContentBlock::Text {
                     text: "calling".into(),
                 },
@@ -707,7 +771,7 @@ mod tests {
                     input: serde_json::json!({"q":"rust"}),
                 },
             ],
-        };
+        );
         let out = translate_outbound(&m);
         assert_eq!(out.len(), 1);
         let am = &out[0];
@@ -724,9 +788,9 @@ mod tests {
 
     #[test]
     fn assistant_thinking_blocks_dropped_on_send() {
-        let m = Message {
-            role: Role::Assistant,
-            content: vec![
+        let m = Message::new(
+            Role::Assistant,
+            vec![
                 ContentBlock::Thinking {
                     thinking: "think...".into(),
                     signature: None,
@@ -735,7 +799,7 @@ mod tests {
                     text: "hello".into(),
                 },
             ],
-        };
+        );
         let out = translate_outbound(&m);
         assert_eq!(out[0].content.as_deref(), Some("hello"));
         assert!(out[0].tool_calls.is_none());

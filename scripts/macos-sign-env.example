@@ -1,0 +1,17 @@
+# Copy to a local untracked file and fill in (do NOT commit secrets):
+#   cp scripts/macos-sign-env.example scripts/macos-sign-env.local
+#   source scripts/macos-sign-env.local
+#   scripts/build-dmg.sh
+#
+# Prerequisites:
+# 1. Apple Developer Program membership
+# 2. "Developer ID Application" certificate installed in Keychain
+# 3. App-specific password: https://appleid.apple.com → Sign-In and Security → App-Specific Passwords
+
+export APPLE_SIGNING_IDENTITY="Developer ID Application: Your Name (XXXXXXXXXX)"
+export APPLE_ID="you@example.com"
+export APPLE_TEAM_ID="XXXXXXXXXX"
+export APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
+
+# Optional for universal binary:
+# export TAURI_TARGET=universal-apple-darwin

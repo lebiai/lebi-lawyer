@@ -1,20 +1,62 @@
-import { useState } from "react";
+import { useState, useMemo, useRef, type ReactNode, type Ref } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useUiStore } from "../../store/uiStore";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { CheckCircle2, XCircle, ChevronDown, ChevronRight, Brain } from "lucide-react";
+import { useChatStore } from "../../store/chatStore";
+import { Database, FileText, RefreshCw } from "lucide-react";
+import { formatSentAt } from "../../utils/messageTime";
 import type { MessageData } from "../../types";
+import { ReportBody } from "./ReportBody";
+import { ProcessTrail } from "./ProcessTrail";
+import { DeliverableCard } from "./DeliverableCard";
+import { StatuteCiteCard } from "./StatuteCiteCard";
+import { SourceStrip } from "./SourceStrip";
+import { collectSourceKinds } from "../../utils/sourceTags";
+import {
+  PersistPreviewModal,
+  type PersistPreview,
+} from "../knowledge/PersistPreviewModal";
+import { extractDeliverablesFromMessage } from "../../utils/deliverables";
+import { extractStatuteCitesFromTools } from "../../utils/statuteCites";
+import { toast } from "../../utils/toast";
+import { visibleUserNote } from "../../utils/userMessage";
+import { UNREAD_MARKER } from "../../utils/attachmentRead";
+import {
+  canPersistWorkProduct,
+  looksLikeCaseAnalysisReport,
+} from "../../utils/persistGate";
+import { Button } from "../ui";
+
+/** Keep in sync with case_analysis_gate + experience ammo markers */
+const USER_CONTINUE_PROMPT =
+  "请继续补全上一份裁判文书深度分析：从断点写起，不要重写已写的速览。须补全证据链、法律路径（若仍缺），并以【经验弹药】experience-ammo-v1 结尾。不要声称已入库或已导出。";
 
 interface Props {
   message: MessageData;
 }
 
-export function MessageBubble({ message }: Props) {
-  const isUser = message.role === "user";
-  const t = useUiStore((s) => s.t);
+interface PersistResult {
+  caseId: string;
+  ruleId: string;
+  caseNumber: string;
+  updatedExisting: boolean;
+  message: string;
+}
 
-  const textContent = message.content
-    .filter((b) => b.type === "text")
+export function MessageBubble({ message }: Props) {
+  const t = useUiStore((s) => s.t);
+  const sendMessage = useChatStore((s) => s.sendMessage);
+  const isStreaming = useChatStore((s) => s.isStreaming);
+  const [persisting, setPersisting] = useState(false);
+  const [persistInfo, setPersistInfo] = useState<string | null>(null);
+  const [persistError, setPersistError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<PersistPreview | null>(null);
+  const [focusCite, setFocusCite] = useState<string | null>(null);
+  const [userExpanded, setUserExpanded] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  const isUser = message.role === "user";
+  const textBlocks = message.content.filter((b) => b.type === "text");
+  const textContent = textBlocks
     .map((b) => (b.type === "text" ? b.text : ""))
     .join("\n");
 
@@ -27,105 +69,349 @@ export function MessageBubble({ message }: Props) {
   const toolResults = message.content.filter((b) => b.type === "toolResult");
 
   if (isUser) {
+    const { text, fileNames } = visibleUserNote(message);
+
+    const unread =
+      text.includes(UNREAD_MARKER) ||
+      (message.files ?? []).some((f) => Boolean(f.readWarn));
+
+    const attachmentBlocks = fileNames.map((name, i) => (
+      <div
+        key={i}
+        className={`inline-flex items-center gap-1 mr-1.5 mb-1 text-[11px] ${
+          unread ? "text-amber-800" : "text-lebi-ink-muted"
+        }`}
+      >
+        <FileText size={12} className="shrink-0" />
+        <span className="truncate max-w-[14rem]">{name}</span>
+      </div>
+    ));
+
+    if (!text && fileNames.length === 0) return null;
+
+    const userChars = Array.from(text);
+    const userLong = userChars.length > 360;
+    const userShown =
+      !userLong || userExpanded ? text : userChars.slice(0, 280).join("") + "…";
+    const sentLabel = formatSentAt(message.sentAt);
+
     return (
       <div className="flex justify-end">
-        <div className="max-w-[80%] px-4 py-2 rounded-2xl bg-blue-600 text-white text-sm whitespace-pre-wrap">
-          {textContent}
+        <div className="max-w-[36rem]">
+          <div className="border-l-2 border-lebi-primary/50 bg-lebi-paper px-3 py-2 text-[13px] leading-6 text-lebi-ink whitespace-pre-wrap">
+            {attachmentBlocks.length > 0 && (
+              <div className="mb-1">{attachmentBlocks}</div>
+            )}
+            {unread && (
+              <p className="mb-1.5 text-[12px] text-amber-900 leading-snug whitespace-normal">
+                {t("chat.unreadBanner")}
+              </p>
+            )}
+            {userShown}
+            {userLong && (
+              <button
+                type="button"
+                className="block mt-1 text-[11px] text-lebi-primary hover:underline"
+                onClick={() => setUserExpanded((v) => !v)}
+              >
+                {userExpanded ? t("statute.collapse") : t("statute.expand")}
+              </button>
+            )}
+          </div>
+          {sentLabel ? (
+            <p className="mt-0.5 text-right text-[10px] text-lebi-ink-muted tabular-nums">
+              {sentLabel}
+            </p>
+          ) : null}
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="flex justify-start">
-      <div className="max-w-[80%] space-y-2">
-        {thinkingContent && <ThinkingBlock content={thinkingContent} label={t("message.thinking")} />}
+  const isCaseReport = useMemo(
+    () => looksLikeCaseAnalysisReport(textContent),
+    [textContent]
+  );
+  const canPersistKb = useMemo(
+    () => canPersistWorkProduct(textContent),
+    [textContent]
+  );
 
-        {toolUses.map((tool) => {
-          if (tool.type !== "toolUse") return null;
-          const result = toolResults.find(
-            (r) => r.type === "toolResult" && r.toolUseId === tool.id
-          );
-          return (
-            <ToolCallBlock
-              key={tool.id}
-              name={tool.name}
-              result={result?.type === "toolResult" ? result.content : undefined}
-              isError={result?.type === "toolResult" ? result.isError : false}
-              doneLabel={t("message.toolDone")}
-              failedLabel={t("message.toolFailed")}
-            />
-          );
-        })}
+  const reportGate = useMemo(
+    () => evaluateReportGate(textContent),
+    [textContent]
+  );
 
-        {textContent && (
-          <div className="prose prose-sm dark:prose-invert max-w-none">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{textContent}</ReactMarkdown>
+  const deliverables = useMemo(
+    () => extractDeliverablesFromMessage(message),
+    [message]
+  );
+
+  const processTools = useMemo(() => {
+    return toolUses
+      .filter((b): b is Extract<typeof b, { type: "toolUse" }> => b.type === "toolUse")
+      .map((tool) => {
+        const result = toolResults.find(
+          (r) => r.type === "toolResult" && r.toolUseId === tool.id
+        );
+        return {
+          id: tool.id,
+          name: tool.name,
+          result:
+            result?.type === "toolResult" ? result.content : undefined,
+          isError: result?.type === "toolResult" ? result.isError : false,
+          // Finished messages are never "running" (even if result missing before project)
+          running: false,
+        };
+      });
+  }, [toolUses, toolResults]);
+
+  const statuteCites = useMemo(
+    () => extractStatuteCitesFromTools(processTools),
+    [processTools]
+  );
+
+  const sourceKinds = useMemo(
+    () => collectSourceKinds({ tools: processTools, text: textContent }),
+    [processTools, textContent]
+  );
+
+  const openPersistPreview = async () => {
+    if (!textContent.trim() || persisting) return;
+    setPersisting(true);
+    setPersistError(null);
+    setPersistInfo(null);
+    try {
+      const p = await invoke<PersistPreview>("preview_case_persist", {
+        markdown: textContent,
+      });
+      setPreview(p);
+    } catch (e) {
+      setPersistError(String(e instanceof Error ? e.message : e));
+    } finally {
+      setPersisting(false);
+    }
+  };
+
+  const commitPersist = async () => {
+    if (!preview || persisting) return;
+    setPersisting(true);
+    setPersistError(null);
+    try {
+      const result = await invoke<PersistResult>("commit_case_persist", {
+        drafts: preview.drafts,
+      });
+      setPersistInfo(result.message);
+      toast.success(result.message);
+      setPreview(null);
+    } catch (e) {
+      const msg = String(e instanceof Error ? e.message : e);
+      setPersistError(msg);
+      toast.error(msg);
+    } finally {
+      setPersisting(false);
+    }
+  };
+
+  const onContinueReport = async () => {
+    if (isStreaming) return;
+    await sendMessage(USER_CONTINUE_PROMPT);
+  };
+
+  /** After body: continue incomplete reports / persist reusable cards. */
+  const renderFooterBar = () => {
+    const showContinue = isCaseReport && !reportGate.complete;
+    const showDisclaimer =
+      sourceKinds.some((k) => k !== "ai") || textContent.trim().length >= 400;
+    if (!textContent.trim()) return null;
+    if (!showDisclaimer && !showContinue && !canPersistKb) return null;
+    return (
+      <div className="space-y-2">
+        {showDisclaimer && <SourceStrip kinds={[]} showDisclaimer t={t} />}
+        {showContinue && (
+          <div className="rounded-md border border-amber-200/90 bg-amber-50/70 px-3 py-2 space-y-2">
+            <p className="text-xs text-amber-950 leading-relaxed">
+              {t("report.incomplete").replace(
+                "{missing}",
+                reportGate.missing.join("、") || "部分章节"
+              )}
+            </p>
+            <Button
+              variant="primary"
+              onClick={() => void onContinueReport()}
+              disabled={isStreaming}
+            >
+              <RefreshCw size={13} className={isStreaming ? "animate-spin" : ""} />
+              {t("report.continue")}
+            </Button>
+          </div>
+        )}
+        {canPersistKb && (
+          <div className="flex flex-wrap items-center gap-2 py-0.5">
+            <Button
+              variant="secondary"
+              onClick={openPersistPreview}
+              disabled={persisting || (isCaseReport && !reportGate.hasAmmo && showContinue)}
+              title={
+                isCaseReport && !reportGate.hasAmmo && showContinue
+                  ? "请先继续生成完整报告（含经验弹药）"
+                  : t("kb.persistTitle")
+              }
+            >
+              <Database size={13} />
+              {persisting ? t("kb.persisting") : t("kb.persist")}
+            </Button>
+            {persistInfo && (
+              <span className="text-xs text-lebi-ink-muted truncate">
+                {persistInfo}
+              </span>
+            )}
+            {persistError && (
+              <span className="text-xs text-red-600 truncate">{persistError}</span>
+            )}
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function ThinkingBlock({ content, label }: { content: string; label: string }) {
-  const [expanded, setExpanded] = useState(false);
+    );
+  };
 
   return (
-    <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-      <button
-        onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center gap-2 px-3 py-2 text-xs hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
-      >
-        <Brain size={14} className="text-purple-400 shrink-0" />
-        <span className="font-medium text-gray-500">{label}</span>
-        {expanded
-          ? <ChevronDown size={12} className="ml-auto text-gray-400" />
-          : <ChevronRight size={12} className="ml-auto text-gray-400" />
-        }
-      </button>
-      {expanded && (
-        <div className="border-t border-gray-200 dark:border-gray-700 px-3 py-2 bg-gray-50 dark:bg-gray-800/50">
-          <pre className="text-xs whitespace-pre-wrap font-mono text-gray-500 max-h-60 overflow-y-auto">
-            {content}
-          </pre>
-        </div>
+    <div className="w-full space-y-2">
+      <ProcessTrail
+        thinking={thinkingContent}
+        tools={processTools}
+        thinkingLabel={t("message.thinking")}
+        processLabel={t("chat.process")}
+        runningLabel={t("message.toolRunning")}
+        doneLabel={t("message.toolDone")}
+        failedLabel={t("message.toolFailed")}
+      />
+
+      {deliverables.length > 0 && (
+        <DeliverableCard
+          items={deliverables}
+          title={t("chat.deliverableTitle")}
+          openLabel={t("chat.openFile")}
+          revealLabel={t("chat.revealFile")}
+        />
+      )}
+
+      {sourceKinds.length > 0 && (
+        <SourceStrip
+          kinds={sourceKinds}
+          t={t}
+          onKindClick={(k) => {
+            const el = bodyRef.current?.querySelector<HTMLElement>(
+              `[data-src="${k}"]`
+            );
+            el?.scrollIntoView({ behavior: "smooth", block: "center" });
+            if (k === "statute") {
+              setFocusCite(el?.getAttribute("data-cite") || "");
+            }
+          }}
+        />
+      )}
+
+      {statuteCites.length > 0 && (
+        <StatuteCiteCard
+          items={statuteCites}
+          title={t("statute.citeTitle")}
+          copyLabel={t("statute.copyCite")}
+          copiedLabel={t("statute.copied")}
+          expandLabel={t("statute.expand")}
+          collapseLabel={t("statute.collapse")}
+          focusHint={focusCite}
+        />
+      )}
+
+      {textContent && (
+        <AssistantDocument
+          bodyRef={bodyRef}
+          footer={renderFooterBar()}
+        >
+          <ReportBody
+            text={textContent}
+            onStatuteClick={(hint) => setFocusCite(hint || "")}
+          />
+        </AssistantDocument>
+      )}
+
+      {preview && (
+        <PersistPreviewModal
+          preview={preview}
+          busy={persisting}
+          onChange={setPreview}
+          onCancel={() => setPreview(null)}
+          onConfirm={commitPersist}
+          t={t}
+        />
       )}
     </div>
   );
 }
 
-function ToolCallBlock({ name, result, isError, doneLabel, failedLabel }: { name: string; result?: string; isError: boolean; doneLabel: string; failedLabel: string }) {
-  const [expanded, setExpanded] = useState(false);
-
+function AssistantDocument({
+  bodyRef,
+  footer,
+  children,
+}: {
+  bodyRef: Ref<HTMLDivElement>;
+  footer: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-      <button
-        onClick={() => result && setExpanded(!expanded)}
-        className="w-full flex items-center gap-2 px-3 py-2 text-xs hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
-      >
-        {isError ? (
-          <XCircle size={14} className="text-red-500 shrink-0" />
-        ) : (
-          <CheckCircle2 size={14} className="text-green-500 shrink-0" />
-        )}
-        <span className="font-medium font-mono">{name}</span>
-        <span className={`text-xs ${isError ? "text-red-400" : "text-green-400"}`}>
-          {isError ? failedLabel : doneLabel}
-        </span>
-        {result && (
-          expanded
-            ? <ChevronDown size={12} className="ml-auto text-gray-400" />
-            : <ChevronRight size={12} className="ml-auto text-gray-400" />
-        )}
-      </button>
-      {expanded && result && (
-        <div className="border-t border-gray-200 dark:border-gray-700 px-3 py-2 bg-gray-50 dark:bg-gray-800/50">
-          <pre className="text-xs whitespace-pre-wrap font-mono text-gray-600 dark:text-gray-400 max-h-48 overflow-y-auto">
-            {result.length > 2000 ? result.slice(0, 2000) + "\n..." : result}
-          </pre>
-        </div>
-      )}
+    <div
+      ref={bodyRef}
+      className="w-full rounded-lg border border-lebi-line bg-lebi-surface"
+    >
+      <div className="px-5 py-4">{children}</div>
+      {footer ? (
+        <div className="px-5 py-3 bg-lebi-paper rounded-b-lg">{footer}</div>
+      ) : null}
     </div>
   );
 }
+
+function evaluateReportGate(text: string): {
+  complete: boolean;
+  hasAmmo: boolean;
+  missing: string[];
+} {
+  if (!text || text.length < 200) {
+    return { complete: true, hasAmmo: false, missing: [] };
+  }
+  // Only score when it already looks like case analysis
+  if (!looksLikeCaseAnalysisReport(text) && text.length < 800) {
+    return { complete: true, hasAmmo: false, missing: [] };
+  }
+  const hasFocus = text.includes("争议焦点") || text.includes("核心争议");
+  const hasEvidence =
+    text.includes("证据链") ||
+    (text.includes("证据") &&
+      (text.includes("采信") || text.includes("原告") || text.includes("被告")));
+  const hasLaw =
+    text.includes("法律路径") ||
+    text.includes("引用法条") ||
+    (text.includes("法条") &&
+      (text.includes("民法典") || text.includes("诉讼法") || text.includes("适用")));
+  const hasAmmo =
+    text.includes("【经验弹药】") ||
+    text.includes("experience-ammo-v1");
+  const missing: string[] = [];
+  if (!hasFocus) missing.push("争议焦点");
+  if (!hasEvidence) missing.push("证据链");
+  if (!hasLaw) missing.push("法律路径");
+  if (!hasAmmo) missing.push("文末【经验弹药】");
+  const looksCase =
+    hasFocus || hasEvidence || hasLaw || text.includes("判决") || text.includes("案号");
+  if (!looksCase) {
+    return { complete: true, hasAmmo, missing: [] };
+  }
+  return {
+    complete: missing.length === 0 && text.length >= 500,
+    hasAmmo,
+    missing,
+  };
+}
+
+
