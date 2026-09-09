@@ -19,7 +19,7 @@
 - [x] main.rs：前端守卫加 `#[cfg(debug_assertions)]`
 - [x] Cargo.toml / tauri.conf.json / Cargo.lock：2.0.1
 - [x] release-notes.md → v2.0.1
-- [ ] v2.0.1 Windows 构建绿 + 真机复测启动（验证后勾选）
+- [x] v2.0.1 Windows/macOS 构建绿（2026-09-09 run success）；真机复测待用户
 
 ## 未做
 - dmg/exe 体积差异说明（NSIS LZMA 单文件 vs DMG 磁盘镜像格式）→ 附于对话，无需改码。
