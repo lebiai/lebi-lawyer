@@ -116,12 +116,24 @@ pub fn complete_setup(
         return Err(GuiError::Config("API Key 不能为空".into()));
     }
 
+    // Lawyer default: DeepSeek only (Anthropic-compatible endpoint). Extra
+    // providers stay in config for a later release, not in this wizard.
     apply_config_update(
         &state,
         ConfigUpdate {
-            model: setup.model,
+            model: Some(
+                setup
+                    .model
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "deepseek-chat".into()),
+            ),
             max_tokens: None,
-            base_url: setup.base_url,
+            base_url: Some(
+                setup
+                    .base_url
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "https://api.deepseek.com/anthropic".into()),
+            ),
             api_key: Some(key.to_string()),
             reflect_min_turns: None,
             reflect_auto_accept_memories: None,
@@ -129,7 +141,7 @@ pub fn complete_setup(
             permissions_allow: None,
             permissions_deny: None,
             ui_language: setup.ui_language.or_else(|| Some("zh-CN".into())),
-            default_provider: setup.default_provider,
+            default_provider: Some("anthropic".into()),
         },
     )?;
 

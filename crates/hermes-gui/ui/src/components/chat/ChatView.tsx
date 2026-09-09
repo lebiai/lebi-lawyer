@@ -5,7 +5,6 @@ import { InputArea } from "./InputArea";
 import { StreamingBubble } from "./StreamingBubble";
 import { ConfirmModal } from "./ConfirmModal";
 import { ProposedSkillModal } from "./ProposedSkillModal";
-import { WelcomeScenes } from "./WelcomeScenes";
 import {
   AnalysisProgress,
   inferAnalysisPhase,
@@ -14,10 +13,12 @@ import { Pencil, Sparkles, X } from "lucide-react";
 import { useUiStore } from "../../store/uiStore";
 import { ErrorBoundary } from "../../ErrorBoundary";
 import { promptRenameWorkRecord } from "../../utils/workRecord";
-import { attachmentsFromFiles } from "../../utils/browserFiles";
-import { isLegacyDocName } from "../../utils/attachmentRead";
 import { toast } from "../../utils/toast";
+import { appConfirm } from "../../utils/appDialog";
 import { Button } from "../ui";
+import { CaseStrip } from "../case/CaseStrip";
+import { useNavStore } from "../../store/navStore";
+import { invoke } from "@tauri-apps/api/core";
 
 /** Only paint recent messages by default — long threads stay scrollable without freezing. */
 const INITIAL_VISIBLE = 30;
@@ -68,8 +69,9 @@ export function ChatView() {
     activeToolCalls,
     lastReflection,
     clearReflection,
-    setPendingInputDraft,
+    fetchSessions,
   } = useChatStore();
+  const setPanel = useNavStore((s) => s.setPanel);
   const t = useUiStore((s) => s.t);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [showAll, setShowAll] = useState(false);
@@ -105,45 +107,6 @@ export function ChatView() {
   const showGuide =
     messages.length === 0 && !isStreaming && !streamingText.trim();
 
-  const queuePendingAttachments = useChatStore((s) => s.queuePendingAttachments);
-
-  const onPickScene = async (start: {
-    prompt: string;
-    files?: File[];
-    missingFile?: boolean;
-  }) => {
-    if (start.files && start.files.length > 0) {
-      const { ok, tooLarge, failed } = await attachmentsFromFiles(start.files);
-      const marked = ok.map((a) =>
-        isLegacyDocName(a.name)
-          ? { ...a, readWarn: t("chat.legacyDocWarn") }
-          : a
-      );
-      if (marked.length > 0) queuePendingAttachments(marked);
-      for (const a of marked) {
-        if (a.readWarn) {
-          toast.info(t("chat.legacyDocWarnNamed", { name: a.name }));
-        }
-      }
-      if (tooLarge.length > 0) {
-        toast.error(
-          t("chat.fileTooLarge", { names: tooLarge.join("、"), limit: "10" })
-        );
-      }
-      if (failed.length > 0) {
-        toast.error(t("chat.fileReadFailed", { names: failed.join("、") }));
-      }
-      if (marked.length > 0 && marked.every((a) => !a.readWarn)) {
-        toast.success(
-          t("welcome.fileReady", { name: marked.map((f) => f.name).join("、") })
-        );
-      }
-    } else if (start.missingFile) {
-      toast.info(t("welcome.needFile"));
-    }
-    setPendingInputDraft(start.prompt);
-  };
-
   return (
     <div className="flex flex-col h-full min-h-0 bg-lebi-surface">
       <header className="shrink-0 flex items-center justify-between gap-3 px-4 py-2.5 border-b border-lebi-line">
@@ -170,12 +133,49 @@ export function ChatView() {
             </Button>
           )}
         </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <CaseStrip />
+          {activeSessionId && activeSession?.status === "done" && (
+            <span className="text-xs text-lebi-ink-muted px-2">{t("work.done")}</span>
+          )}
+          {activeSessionId && activeSession?.status !== "done" && (
+            <Button
+              variant="secondary"
+              size="sm"
+              title={t("work.markDone")}
+              onClick={async () => {
+                const ok = await appConfirm(t("work.markDoneConfirm"), {
+                  title: t("work.markDone"),
+                  confirmLabel: t("work.markDone"),
+                  cancelLabel: t("files.dialogCancel"),
+                });
+                if (!ok) return;
+                try {
+                  await invoke("mark_work_done", { sessionId: activeSessionId });
+                  await fetchSessions();
+                  setPanel("work");
+                  toast.success(t("work.markedDone"));
+                } catch (e) {
+                  toast.error(String(e instanceof Error ? e.message : e));
+                }
+              }}
+            >
+              {t("work.markDone")}
+            </Button>
+          )}
+        </div>
       </header>
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
-        <div className="max-w-[48rem] mx-auto space-y-5 pb-2">
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
+        <div className="w-full space-y-5 pb-2">
           {showGuide ? (
-            <WelcomeScenes onPick={onPickScene} disabled={isStreaming} />
+            <div className="max-w-3xl py-10">
+              <p className="text-sm text-lebi-ink-muted leading-relaxed">
+                {activeSession?.caseId
+                  ? t("chat.emptyHintCase")
+                  : t("chat.emptyHint")}
+              </p>
+            </div>
           ) : (
             <>
               {!showAll && hiddenCount > 0 && (

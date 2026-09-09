@@ -40,11 +40,7 @@ export function UpdateCard() {
   };
 
   return (
-    <section className="space-y-2">
-      <h3 className="text-xs font-medium text-lebi-ink-muted uppercase tracking-wide">
-        {t("update.title")}
-      </h3>
-      <p className="text-xs text-lebi-ink-muted leading-relaxed">{t("update.hint")}</p>
+    <div className="space-y-2">
       <p className="text-sm text-lebi-ink">
         {t("update.current", { v: current || "—" })}
       </p>
@@ -69,6 +65,6 @@ export function UpdateCard() {
       <Button variant="secondary" disabled={busy} onClick={() => void check()}>
         {busy ? t("update.checking") : t("update.check")}
       </Button>
-    </section>
+    </div>
   );
 }

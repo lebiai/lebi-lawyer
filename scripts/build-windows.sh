@@ -47,17 +47,22 @@ if [ -z "$EXE" ]; then
   exit 1
 fi
 
-# Phase C gate: unpacked/exe-dir resources when present
-WIN_APP_DIR="$ROOT/target/release"
-if [ -f "$WIN_APP_DIR/law-corpus.sqlite" ]; then
-  echo "==> Verified 法规库 next to release binary: $(du -h "$WIN_APP_DIR/law-corpus.sqlite" | cut -f1)"
-elif [ -d "$ROOT/target/release/bundle" ]; then
-  FOUND="$(find "$ROOT/target/release" -name 'law-corpus.sqlite' 2>/dev/null | head -n 1 || true)"
-  if [ -n "$FOUND" ]; then
-    echo "==> Verified 法规库 in build tree: $FOUND ($(du -h "$FOUND" | cut -f1))"
-  else
-    echo "WARN: law-corpus.sqlite not found under target/release — check bundle.resources" >&2
-  fi
+# Phase C gate: 法规库 must ship with the installer
+FOUND="$(find "$ROOT/target/release" -name 'law-corpus.sqlite' 2>/dev/null | head -n 1 || true)"
+if [ -z "$FOUND" ]; then
+  echo "ERROR: law-corpus.sqlite missing from Windows build — installer would be unusable." >&2
+  echo "Check tauri.conf.json bundle.resources." >&2
+  exit 1
+fi
+echo "==> Verified 法规库: $FOUND ($(du -h "$FOUND" | cut -f1))"
+
+# Installer download name: English
+VER="$(grep -E '"version"' "$GUI_DIR/tauri.conf.json" | head -1 | sed -E 's/.*"version": *"([^"]+)".*/\1/')"
+ENGLISH_EXE="$NSIS_DIR/LEBI-superlawyer_${VER}_x64-setup.exe"
+if [ "$(basename "$EXE")" != "$(basename "$ENGLISH_EXE")" ]; then
+  rm -f "$ENGLISH_EXE"
+  mv "$EXE" "$ENGLISH_EXE"
+  EXE="$ENGLISH_EXE"
 fi
 
 echo

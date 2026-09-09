@@ -26,6 +26,84 @@ export interface SessionSummary {
   /** Last JSONL write (mtime). Missing on very old payloads → fall back to createdAt. */
   updatedAt?: string;
   path: string;
+  workId?: string;
+  caseId?: string | null;
+  status?: string;
+  kind?: string;
+  workType?: string;
+  outputTitle?: string;
+}
+
+export interface CaseSummary {
+  id: string;
+  title: string;
+  status: string;
+  partiesJson: string;
+  cause: string;
+  stateJson?: string;
+  stage?: string;
+  timelineJson?: string;
+  strategyJson?: string;
+  legalIssuesJson?: string;
+  legalBasisJson?: string;
+  communicationsJson?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Case page board. Loaded from domain tables. */
+export interface CaseWorkspaceView {
+  id: string;
+  title: string;
+  cause: string;
+  stage: string;
+  parties: { name: string; role: string; createdAt?: string }[];
+  facts: { id: string; body: string; status: string; createdAt?: string }[];
+  issues: { id: string; body: string; createdAt?: string }[];
+  timeline: { id: string; occurredAt: string; body: string; createdAt?: string }[];
+  legalBasis: { id: string; kind: string; citation: string; body: string; createdAt?: string }[];
+  strategy: { id: string; kind: string; body: string; createdAt?: string }[];
+  communications: {
+    id: string;
+    occurredAt: string;
+    channel: string;
+    body: string;
+    createdAt?: string;
+  }[];
+  decisions: {
+    id: string;
+    text: string;
+    at: string;
+    reason: string;
+    actor: string;
+    createdAt?: string;
+  }[];
+  tasks: { id: string; title: string; status: string; kind: string; createdAt?: string }[];
+  evidence: {
+    id: string;
+    materialId: string;
+    factId?: string | null;
+    factBody: string;
+    stance: string;
+    createdAt?: string;
+  }[];
+}
+
+export interface MaterialItem {
+  id: string;
+  title: string;
+  source: string;
+  role: string;
+  relPath: string;
+  mime: string;
+  sha256: string;
+  createdAt: string;
+  persist?: string;
+  processing?: string;
+  techType?: string;
+  bizType?: string;
+  version?: number;
+  layer?: string;
 }
 
 export type ContentBlock =

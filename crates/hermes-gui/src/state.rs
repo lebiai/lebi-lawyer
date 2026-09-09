@@ -37,6 +37,8 @@ pub struct AppState {
     pub config: RwLock<Config>,
     pub skill_store: Arc<FsSkillStore>,
     pub knowledge_db: Arc<std::sync::Mutex<rusqlite::Connection>>,
+    /// Work/Case/Material domain (lawyer first-class objects).
+    pub work_db: Arc<std::sync::Mutex<rusqlite::Connection>>,
     /// Preinstalled 法规库 (optional if corpus file missing).
     pub law_corpus: Option<Arc<hermes_law_corpus::LawCorpus>>,
     pub template_store: Arc<dyn TemplateStore>,
@@ -54,6 +56,8 @@ pub struct AppState {
     /// Same Arc as wired into tools — used to hot-swap after setup.
     pub propose_ctx: Arc<ProposeContext>,
     pub web_ctx: Arc<WebToolsContext>,
+    /// Session id for the in-flight turn (case_update_state).
+    pub turn_session: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 #[allow(dead_code)]
@@ -83,8 +87,8 @@ impl AppState {
         std::fs::create_dir_all(&workspace_root).with_context(|| {
             format!("creating workspace at {}", workspace_root.display())
         })?;
-        // Lawyer material shortcuts (chat uploads + 卷宗)
-        for sub in ["uploads", "documents"] {
+        // Lawyer material shortcuts (legacy uploads + 卷宗 + Material originals)
+        for sub in ["uploads", "documents", "materials"] {
             let p = workspace_root.join(sub);
             std::fs::create_dir_all(&p).with_context(|| {
                 format!("creating material dir at {}", p.display())
@@ -114,6 +118,38 @@ impl AppState {
             .context("failed to initialize knowledge database")?;
         let knowledge_db = Arc::new(std::sync::Mutex::new(knowledge_conn));
 
+        let work_path = hermes_work::resolve_domain_db_path(&base);
+        let work_conn = hermes_work::init_db(&work_path)
+            .context("failed to initialize work database")?;
+        {
+            let sessions_dir = hermes_core::data_path("sessions");
+            match hermes_work::migrate_sessions(&work_conn, &sessions_dir) {
+                Ok(n) if n > 0 => tracing::info!(count = n, "migrated sessions into works"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "work session migrate failed"),
+            }
+            match hermes_work::migrate_uploads(&work_conn, &workspace_root) {
+                Ok(n) if n > 0 => tracing::info!(count = n, "migrated uploads into materials"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "upload material migrate failed"),
+            }
+            let ident = hermes_knowledge::identity::load_identity();
+            let areas = serde_json::to_string(&ident.practice_areas).unwrap_or_else(|_| "[]".into());
+            let courts = serde_json::to_string(&ident.preferred_courts).unwrap_or_else(|_| "[]".into());
+            if let Err(e) = hermes_work::import_identity_yaml(
+                &work_conn,
+                &ident.name,
+                &ident.role,
+                &areas,
+                &courts,
+                &ident.preferences.output_style,
+                ident.preferences.detail_level,
+            ) {
+                tracing::warn!(error = %e, "import identity.yaml into Person");
+            }
+        }
+        let work_db = Arc::new(std::sync::Mutex::new(work_conn));
+
         // Deploy + open read-only 法规库 (national corpus; separate from knowledge.db).
         // Sources: env / Tauri Resources (corpus_extras) / monorepo build path / exe-relative.
         let law_corpus = match hermes_law_corpus::ensure_deployed_with_extra(&base, corpus_extras) {
@@ -129,16 +165,18 @@ impl AppState {
                         ),
                         Err(e) => tracing::warn!("law corpus meta: {e}"),
                     }
-                    Some(Arc::new(c))
+                    Some(Arc::new(c)) // required: init fails if this path is not taken
                 }
                 Err(e) => {
-                    tracing::warn!("law corpus open failed: {e}");
-                    None
+                    return Err(e).context(
+                        "法规库无法打开。请重新安装本应用；安装包必须包含法规库。",
+                    );
                 }
             },
             Err(e) => {
-                tracing::warn!("law corpus deploy skipped: {e}");
-                None
+                return Err(e).context(
+                    "法规库未找到。请重新安装「乐彼AI-超级律师」（安装包内含法规库），不要只拷贝单个可执行文件。",
+                );
             }
         };
 
@@ -165,7 +203,7 @@ impl AppState {
             cache_ttl_secs: config.web.cache_ttl_secs,
         });
 
-        let host = load_tool_host(
+        let inner = load_tool_host(
             &workspace_root,
             Some(knowledge_db.clone()),
             law_corpus.clone(),
@@ -176,6 +214,12 @@ impl AppState {
             Some(web_ctx.clone()),
         )
         .await?;
+        let turn_session = Arc::new(std::sync::Mutex::new(None));
+        let host: Arc<dyn ToolHost> = Arc::new(crate::work_tools::CaseStateHost {
+            inner,
+            work_db: work_db.clone(),
+            session_id: turn_session.clone(),
+        });
         let tools = host.list_tools().await.unwrap_or_default();
 
         let skills = skill_store.list().unwrap_or_default();
@@ -192,6 +236,7 @@ impl AppState {
             config: RwLock::new(config),
             skill_store,
             knowledge_db,
+            work_db,
             law_corpus,
             template_store,
             memory_store,
@@ -207,6 +252,7 @@ impl AppState {
             propose_queue,
             propose_ctx,
             web_ctx,
+            turn_session,
         })
     }
 

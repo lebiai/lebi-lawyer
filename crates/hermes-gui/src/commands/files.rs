@@ -48,7 +48,7 @@ fn workspace(state: &AppState) -> PathBuf {
 
 /// Ensure lawyer-facing top-level dirs exist.
 pub fn ensure_material_dirs(ws: &Path) -> Result<(), GuiError> {
-    for name in ["uploads", "documents", "documents/generated"] {
+    for name in ["uploads", "documents", "documents/generated", "materials"] {
         let p = ws.join(name);
         std::fs::create_dir_all(&p).map_err(|e| {
             GuiError::Internal(format!("创建目录 {} 失败: {e}", p.display()))

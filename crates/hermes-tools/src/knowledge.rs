@@ -103,7 +103,7 @@ pub async fn search_run(
     match query::search_experience(&conn, entry_type, &a.query, &a.tags, limit) {
         Ok(entries) if entries.is_empty() => Ok(ToolCallOutcome {
             content: format!(
-                "经验库未命中：{}。可换案由/关键词，或先完成分析并「保存到知识库」沉淀弹药。",
+                "经验库未命中：{}。可换案由/关键词，或先完成分析并「记入办案经验」沉淀弹药。",
                 a.query
             ),
             is_error: false,
@@ -188,7 +188,7 @@ pub fn save_spec() -> ToolSpec {
         name: "knowledge_save".into(),
         description: "Save a short knowledge card to the local knowledge base. \
             For full 裁判文书 analysis reports, do NOT use this tool — tell the user to click \
-            「保存到知识库」 in the UI (preview + confirm). \
+            「记入办案经验」 in the UI (preview + confirm). \
             Prefer short rule/strategy/risk cards when the user explicitly asks to save. \
             If source_ref is set, updates existing entry of same type+source_ref instead of duplicating."
             .into(),
@@ -243,7 +243,7 @@ pub async fn save_run(
     // Block long case-analysis dumps via tool (product: UI confirm path only)
     if a.content.chars().count() > 4000 && matches!(et, EntryType::Case) {
         return Ok(ToolCallOutcome {
-            content: "长篇裁判文书分析请让用户点击界面「保存到知识库」预览确认，勿用 knowledge_save 整篇入库。"
+            content: "长篇裁判文书分析请让用户点击界面「记入办案经验」预览确认，勿用 knowledge_save 整篇入库。"
                 .into(),
             is_error: true,
         });

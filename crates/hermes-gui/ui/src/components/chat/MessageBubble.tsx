@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useUiStore } from "../../store/uiStore";
-import { useChatStore } from "../../store/chatStore";
+import { useChatStore, isNewSessionTitle } from "../../store/chatStore";
 import { Database, FileText, RefreshCw } from "lucide-react";
 import { formatSentAt } from "../../utils/messageTime";
 import type { MessageData } from "../../types";
@@ -46,6 +46,13 @@ export function MessageBubble({ message }: Props) {
   const t = useUiStore((s) => s.t);
   const sendMessage = useChatStore((s) => s.sendMessage);
   const isStreaming = useChatStore((s) => s.isStreaming);
+  const activeSessionId = useChatStore((s) => s.activeSessionId);
+  const workTitle = useChatStore((s) => {
+    const cur = s.sessions.find((x) => x.id === s.activeSessionId);
+    if (!cur || isNewSessionTitle(cur.title)) return "";
+    return cur.title;
+  });
+  const [exporting, setExporting] = useState(false);
   const [persisting, setPersisting] = useState(false);
   const [persistInfo, setPersistInfo] = useState<string | null>(null);
   const [persistError, setPersistError] = useState<string | null>(null);
@@ -176,8 +183,11 @@ export function MessageBubble({ message }: Props) {
     [processTools, textContent]
   );
 
+  const persistBlocked =
+    isCaseReport && !reportGate.hasAmmo && !reportGate.complete;
+
   const openPersistPreview = async () => {
-    if (!textContent.trim() || persisting) return;
+    if (!textContent.trim() || persisting || persistBlocked) return;
     setPersisting(true);
     setPersistError(null);
     setPersistInfo(null);
@@ -187,7 +197,9 @@ export function MessageBubble({ message }: Props) {
       });
       setPreview(p);
     } catch (e) {
-      setPersistError(String(e instanceof Error ? e.message : e));
+      const msg = String(e instanceof Error ? e.message : e);
+      setPersistError(msg);
+      toast.error(msg);
     } finally {
       setPersisting(false);
     }
@@ -218,13 +230,44 @@ export function MessageBubble({ message }: Props) {
     await sendMessage(USER_CONTINUE_PROMPT);
   };
 
-  /** After body: continue incomplete reports / persist reusable cards. */
+  const onArchiveWord = async () => {
+    if (!textContent.trim() || exporting) return;
+    setExporting(true);
+    try {
+      const r = await invoke<{
+        path: string;
+        fileName: string;
+        materialsRelative?: string;
+      }>("export_to_docx", {
+        markdown: textContent,
+        title: workTitle || null,
+        sessionId: activeSessionId,
+      });
+      toast.success(
+        r.fileName
+          ? t("chat.exportOkNamed", { name: r.fileName })
+          : t("chat.exportOk")
+      );
+      try {
+        await invoke("reveal_in_folder", { path: r.path });
+      } catch {
+        /* desktop copy is enough */
+      }
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  /** After body: continue incomplete reports / persist cards / archive Word. */
   const renderFooterBar = () => {
     const showContinue = isCaseReport && !reportGate.complete;
     const showDisclaimer =
       sourceKinds.some((k) => k !== "ai") || textContent.trim().length >= 400;
+    const canArchive = textContent.trim().length >= 400;
     if (!textContent.trim()) return null;
-    if (!showDisclaimer && !showContinue && !canPersistKb) return null;
+    if (!showDisclaimer && !showContinue && !canArchive && !canPersistKb) return null;
     return (
       <div className="space-y-2">
         {showDisclaimer && <SourceStrip kinds={[]} showDisclaimer t={t} />}
@@ -246,21 +289,30 @@ export function MessageBubble({ message }: Props) {
             </Button>
           </div>
         )}
-        {canPersistKb && (
+        {(canPersistKb || canArchive) && (
           <div className="flex flex-wrap items-center gap-2 py-0.5">
-            <Button
-              variant="secondary"
-              onClick={openPersistPreview}
-              disabled={persisting || (isCaseReport && !reportGate.hasAmmo && showContinue)}
-              title={
-                isCaseReport && !reportGate.hasAmmo && showContinue
-                  ? "请先继续生成完整报告（含经验弹药）"
-                  : t("kb.persistTitle")
-              }
-            >
-              <Database size={13} />
-              {persisting ? t("kb.persisting") : t("kb.persist")}
-            </Button>
+            {canPersistKb && (
+              <Button
+                variant="secondary"
+                onClick={() => void openPersistPreview()}
+                disabled={persisting || isStreaming || persistBlocked}
+                title={persistBlocked ? t("kb.needAmmo") : t("kb.persistTitle")}
+              >
+                <Database size={13} />
+                {persisting ? t("kb.persisting") : t("kb.persist")}
+              </Button>
+            )}
+            {canArchive && (
+              <Button
+                variant="primary"
+                onClick={() => void onArchiveWord()}
+                disabled={exporting || isStreaming}
+                title={t("chat.exportWord")}
+              >
+                <FileText size={13} />
+                {exporting ? t("chat.exporting") : t("chat.exportWord")}
+              </Button>
+            )}
             {persistInfo && (
               <span className="text-xs text-lebi-ink-muted truncate">
                 {persistInfo}
@@ -342,7 +394,7 @@ export function MessageBubble({ message }: Props) {
           busy={persisting}
           onChange={setPreview}
           onCancel={() => setPreview(null)}
-          onConfirm={commitPersist}
+          onConfirm={() => void commitPersist()}
           t={t}
         />
       )}
@@ -360,14 +412,9 @@ function AssistantDocument({
   children: ReactNode;
 }) {
   return (
-    <div
-      ref={bodyRef}
-      className="w-full rounded-lg border border-lebi-line bg-lebi-surface"
-    >
-      <div className="px-5 py-4">{children}</div>
-      {footer ? (
-        <div className="px-5 py-3 bg-lebi-paper rounded-b-lg">{footer}</div>
-      ) : null}
+    <div ref={bodyRef} className="w-full">
+      <div>{children}</div>
+      {footer ? <div className="mt-3">{footer}</div> : null}
     </div>
   );
 }

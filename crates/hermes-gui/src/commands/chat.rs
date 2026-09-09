@@ -10,8 +10,6 @@ use crate::context::ContextSources;
 use crate::error::GuiError;
 use crate::events::ChatStreamEvent;
 use crate::state::{ActiveSession, AppState};
-use hermes_knowledge::identity::load_identity;
-
 /// Max characters of converted document text embedded into the user message.
 /// Beyond this, text is truncated with a clear note (full file remains on disk).
 const MAX_EMBEDDED_DOC_CHARS: usize = 80_000;
@@ -53,6 +51,10 @@ pub async fn send_message(
             "请先完成初始设置：在设置向导中填写 API Key".into(),
         ));
     }
+    crate::commands::work::touch_session(&state, &session_id);
+    if let Ok(mut g) = state.turn_session.lock() {
+        *g = Some(session_id.clone());
+    }
 
     let provider = state
         .provider
@@ -64,8 +66,6 @@ pub async fn send_message(
     let mut max_tokens = state.max_tokens();
     let tools = state.tools.lock().await.clone();
     let skills = state.skills.lock().await.clone();
-    let pinned = state.pinned_memories.lock().await.clone();
-    let active = state.active_memories.lock().await.clone();
     let workspace_root = state.workspace_root();
     let (limits, cfg_allow, cfg_deny) = {
         let cfg = state
@@ -96,7 +96,7 @@ pub async fn send_message(
                 "file_move".into(),
                 "file_copy".into(),
                 // Knowledge: search only when user enables 参考知识库 (see turn prompt).
-                // knowledge_save / knowledge_relate 不默认放行——界面「保存到知识库」
+                // knowledge_save / knowledge_relate 不默认放行——界面「记入办案经验」
                 "knowledge_search".into(),
                 // 法规库（预装只读国家规范语料）— 始终可查，与用户知识库分离
                 "statute_search".into(),
@@ -118,6 +118,7 @@ pub async fn send_message(
                 "web_fetch".into(),
                 "skill_read".into(),
                 "skill_list".into(),
+                "case_update_state".into(),
                 // NOT auto-allowed (still confirm):
                 // bash, file_delete, subagent, mcp, propose_skill, knowledge_save, knowledge_relate, ...
             ]
@@ -156,16 +157,28 @@ pub async fn send_message(
         .get_mut(&session_id)
         .ok_or_else(|| GuiError::Session("会话状态异常，请新建对话".into()))?;
 
-    let identity_prompt = load_identity().to_prompt();
+    let identity_prompt = crate::commands::work::lock_db(&state)
+        .ok()
+        .and_then(|db| hermes_work::person_turn_prompt(&db).ok())
+        .unwrap_or_default();
+    let work_snapshot = crate::commands::work::work_context_snapshot(&state, &session_id);
+    let work_kind = crate::commands::work::lock_db(&state)
+        .ok()
+        .and_then(|db| hermes_work::work_by_session_id(&db, &session_id).ok().flatten())
+        .map(|w| w.kind)
+        .filter(|k| !k.is_empty());
     let sources = ContextSources {
         base: None,
         identity: Some(identity_prompt.clone()),
-        pinned: &pinned,
-        active: &active,
+        // File notes are memos (item 19): default NOT injected. Domain memories go via work snapshot.
+        pinned: &[],
+        active: &[],
         all_skills: &skills,
         tools: &tools,
         workspace_root: &workspace_root,
         limits,
+        work_snapshot: Some(work_snapshot),
+        work_kind,
     };
     let mut turn_system = sources.build_turn_system(&content);
     if reference_knowledge {
@@ -193,7 +206,7 @@ pub async fn send_message(
              - 引用必须标注「【经验库·非本案原文】」+ 案号；\n\
              - **禁止**用经验库填补本案未写明事实；本案事实仍以用户材料/文书原文为准；\n\
              - 命中很少（n<3）时禁止说「法院通常/一定/一般判」；\n\
-             - 仍禁止自动 knowledge_save（沉淀走界面「保存到知识库」）。\n",
+             - 仍禁止自动 knowledge_save（沉淀走界面「记入办案经验」）。\n",
         );
     } else {
         turn_system.push_str(
@@ -219,7 +232,27 @@ pub async fn send_message(
         let _name_lower = att.name.to_lowercase();
 
         if mime_lower.starts_with("image/") {
-            // Images: pass as base64 directly to the LLM provider
+            if let Ok(bytes) = crate::error::base64_decode(&att.data) {
+                if let Ok(ingested) = crate::commands::material::ingest_chat_bytes(
+                    &state,
+                    &att.name,
+                    &att.media_type,
+                    &bytes,
+                    &session_id,
+                ) {
+                    if let Some(warn) = crate::commands::material::record_attachment_as_case_evidence(
+                        &state,
+                        &session_id,
+                        &ingested.material.id,
+                        &att.name,
+                        &content,
+                    ) {
+                        blocks.push(hermes_core::ContentBlock::Text {
+                            text: format!("\n[{warn}]\n"),
+                        });
+                    }
+                }
+            }
             blocks.push(hermes_core::ContentBlock::Image {
                 source: hermes_core::ImageSource {
                     kind: "base64".into(),
@@ -235,36 +268,9 @@ pub async fn send_message(
                 .extension()
                 .and_then(|e| e.to_str())
                 .unwrap_or("");
-            let upload_dir = format!("{workspace_root}/uploads");
-            let _ = tokio::fs::create_dir_all(&upload_dir).await;
-            let safe_name = att.name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
-            let file_path = std::path::PathBuf::from(&upload_dir).join(&safe_name);
 
-            // Handle filename conflicts: add suffix if exists
-            let final_path = if file_path.exists() {
-                let stem = file_path.file_stem().unwrap_or_default().to_string_lossy();
-                let ts = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis();
-                let new_name = format!("{stem}_{ts}.{ext}");
-                std::path::PathBuf::from(&upload_dir).join(new_name)
-            } else {
-                file_path
-            };
-
-            // Decode and write file
-            match crate::error::base64_decode(&att.data) {
-                Ok(bytes) => {
-                    if let Err(e) = tokio::fs::write(&final_path, &bytes).await {
-                        tracing::warn!(path=%final_path.display(), error=%e, "failed to write uploaded file");
-                        blocks.push(hermes_core::ContentBlock::Text {
-                            text: format!("\n[文件保存失败: {} — {}]\n", att.name, e),
-                        });
-                        continue;
-                    }
-                    tracing::info!(path=%final_path.display(), size=%bytes.len(), "file saved to workspace");
-                }
+            let bytes = match crate::error::base64_decode(&att.data) {
+                Ok(b) => b,
                 Err(e) => {
                     tracing::warn!(error=%e, "base64 decode failed");
                     blocks.push(hermes_core::ContentBlock::Text {
@@ -272,6 +278,41 @@ pub async fn send_message(
                     });
                     continue;
                 }
+            };
+
+            let ingested = match crate::commands::material::ingest_chat_bytes(
+                &state,
+                &att.name,
+                &att.media_type,
+                &bytes,
+                &session_id,
+            ) {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!(error=%e, "material ingest failed");
+                    blocks.push(hermes_core::ContentBlock::Text {
+                        text: format!("\n[文件保存失败: {} — {}]\n", att.name, e),
+                    });
+                    continue;
+                }
+            };
+            let final_path = std::path::PathBuf::from(&workspace_root).join(&ingested.material.rel_path);
+            tracing::info!(
+                path=%final_path.display(),
+                size=%bytes.len(),
+                reused=%ingested.reused,
+                "file saved as material"
+            );
+            if let Some(warn) = crate::commands::material::record_attachment_as_case_evidence(
+                &state,
+                &session_id,
+                &ingested.material.id,
+                &att.name,
+                &content,
+            ) {
+                blocks.push(hermes_core::ContentBlock::Text {
+                    text: format!("\n[{warn}]\n"),
+                });
             }
 
             let path_str = final_path.display().to_string();
@@ -281,6 +322,15 @@ pub async fn send_message(
             if try_convert {
                 match hermes_convert::convert(&final_path).await {
                     Ok(doc) if !is_unread_extracted(&doc.text) => {
+                        if let Ok(db) = crate::commands::work::lock_db(&state) {
+                            let _ = hermes_work::put_material_text(
+                                &db,
+                                &ingested.material.id,
+                                &doc.text,
+                            );
+                        }
+                        let _ = hermes_work::StorageLayout::from_data_root(hermes_core::data_root())
+                            .write_extracted(&ingested.material.id, &doc.text);
                         let (body, truncated) =
                             truncate_chars(&doc.text, MAX_EMBEDDED_DOC_CHARS);
                         let note = if truncated {
@@ -381,6 +431,7 @@ pub async fn send_message(
     let confirm_tokens_arc = state.confirm_tokens.clone();
 
     let sid = session_id.clone();
+    let work_db = state.work_db.clone();
     let sessions_arc = state.sessions.clone();
     let cancel_tokens_arc = state.cancel_tokens.clone();
     let propose_queue = state.propose_queue.clone();
@@ -504,6 +555,7 @@ pub async fn send_message(
         let mut full_assistant = String::new();
         let mut history_acc = history.clone();
         let mut last_hit_max_tokens = false;
+        let mut tools_used: Vec<String> = Vec::new();
         match &result {
             Ok(output) => {
                 full_assistant =
@@ -519,6 +571,12 @@ pub async fn send_message(
                     stop_reason = ?output.stop_reason,
                     "run_turn ok"
                 );
+                tools_used.extend(output.new_messages.iter().flat_map(|m| {
+                    m.content.iter().filter_map(|b| match b {
+                        hermes_core::ContentBlock::ToolUse { name, .. } => Some(name.clone()),
+                        _ => None,
+                    })
+                }));
                 if let Some(s) = sessions_arc.lock().await.get_mut(&sid) {
                     for msg in &output.new_messages {
                         s.session.messages.push(msg.clone());
@@ -636,6 +694,12 @@ pub async fn send_message(
                     }
                     last_hit_max_tokens = output.hit_max_tokens();
                     history_acc.extend(output.new_messages.clone());
+                    tools_used.extend(output.new_messages.iter().flat_map(|m| {
+                        m.content.iter().filter_map(|b| match b {
+                            hermes_core::ContentBlock::ToolUse { name, .. } => Some(name.clone()),
+                            _ => None,
+                        })
+                    }));
                     if let Some(s) = sessions_arc.lock().await.get_mut(&sid) {
                         for msg in &output.new_messages {
                             s.session.messages.push(msg.clone());
@@ -650,6 +714,16 @@ pub async fn send_message(
                     break;
                 }
             }
+        }
+
+        if let Ok(db) = work_db.lock() {
+            crate::commands::work::record_turn_agent_run(
+                &db,
+                &sid,
+                &content,
+                &full_assistant,
+                &tools_used,
+            );
         }
 
         // If still incomplete after auto-continues, leave a visible note (UI also shows 继续生成).

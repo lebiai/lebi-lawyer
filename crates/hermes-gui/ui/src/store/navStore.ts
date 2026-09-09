@@ -1,8 +1,10 @@
 import { create } from "zustand";
 
 export type Panel =
+  | "work"
   | "chat"
   | "files"
+  | "case"
   | "statute"
   | "memory"
   | "skills"
@@ -16,6 +18,6 @@ interface NavState {
 }
 
 export const useNavStore = create<NavState>((set) => ({
-  activePanel: "chat",
+  activePanel: "work",
   setPanel: (panel) => set({ activePanel: panel }),
 }));

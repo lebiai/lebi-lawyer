@@ -37,10 +37,7 @@ export function LicenseSettingsCard() {
         : t("license.settingsHint");
 
   return (
-    <section className="space-y-3">
-      <h3 className="text-xs font-medium text-lebi-ink-muted uppercase tracking-wide">
-        {t("license.settingsTitle")}
-      </h3>
+    <div className="space-y-3">
       <p className="text-xs text-lebi-ink-muted leading-relaxed">{hint}</p>
 
       <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -81,8 +78,7 @@ export function LicenseSettingsCard() {
       )}
 
       {isTrial && !isExpiring && !showPaste && (
-        <div className="space-y-3">
-          <LicenseBuyHint />
+        <div>
           <Button variant="secondary" onClick={() => setPasteOpen(true)}>
             {t("license.iHaveCode")}
           </Button>
@@ -111,6 +107,6 @@ export function LicenseSettingsCard() {
           />
         </div>
       )}
-    </section>
+    </div>
   );
 }

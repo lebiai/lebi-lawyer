@@ -15,7 +15,7 @@ const LABELS: Record<string, string> = {
   glob: "查找文件",
   grep: "搜索内容",
   knowledge_search: "检索办案经验",
-  knowledge_save: "保存到知识库",
+  knowledge_save: "记入办案经验",
   knowledge_relate: "关联知识",
   statute_search: "检索法规库",
   statute_get: "读取法条全文",

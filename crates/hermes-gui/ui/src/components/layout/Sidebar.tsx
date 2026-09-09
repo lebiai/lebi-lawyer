@@ -10,6 +10,7 @@ import {
   Sparkles,
   FolderOpen,
   BookOpen,
+  Scale,
   ChevronDown,
   ChevronRight,
   Search,
@@ -27,20 +28,23 @@ import { promptRenameWorkRecord } from "../../utils/workRecord";
 import { partitionByToday } from "../../utils/workRecordGroups";
 import { Button, fieldControlClass } from "../ui";
 import type { SessionSummary } from "../../types";
-import { useLicenseStore, formatExpiresAt } from "../../store/licenseStore";
+import { BrandMark } from "./BrandMark";
+import { useLicenseStore, formatRemaining } from "../../store/licenseStore";
+import { useCaseStore } from "../../store/caseStore";
 
-/** Primary nav for lawyers — no developer surfaces. */
+/** Primary nav for lawyers — work first, not skills. */
 const primaryNav: { panel: Panel; icon: typeof Brain; labelKey: TranslationKey }[] = [
-  { panel: "chat", icon: MessageSquare, labelKey: "nav.chat" },
+  { panel: "work", icon: MessageSquare, labelKey: "nav.work" },
+  { panel: "case", icon: Scale, labelKey: "nav.case" },
   { panel: "files", icon: FolderOpen, labelKey: "nav.files" },
   { panel: "statute", icon: BookOpen, labelKey: "nav.statute" },
-  { panel: "skills", icon: Zap, labelKey: "nav.skills" },
-  { panel: "memory", icon: Brain, labelKey: "nav.memories" },
   { panel: "settings", icon: Settings, labelKey: "nav.settings" },
 ];
 
-/** Developer / power-user panels — collapsed by default. */
+/** Capability / developer surfaces — not the lawyer home. */
 const advancedNav: { panel: Panel; icon: typeof Brain; labelKey: TranslationKey }[] = [
+  { panel: "skills", icon: Zap, labelKey: "nav.skills" },
+  { panel: "memory", icon: Brain, labelKey: "nav.memories" },
   { panel: "reflect", icon: Sparkles, labelKey: "nav.reflect" },
   { panel: "mcp", icon: Plug, labelKey: "nav.mcp" },
 ];
@@ -58,8 +62,9 @@ export function Sidebar() {
     clearLoadError,
   } = useChatStore();
   const { activePanel, setPanel } = useNavStore();
+  const openCase = useCaseStore((s) => s.openCase);
+  const setCaseTab = useCaseStore((s) => s.setCaseTab);
   const t = useUiStore((s) => s.t);
-  const language = useUiStore((s) => s.language);
   const license = useLicenseStore((s) => s.status);
   const [advancedOpen, setAdvancedOpen] = useState(
     () => activePanel === "mcp" || activePanel === "reflect"
@@ -109,6 +114,30 @@ export function Sidebar() {
     setQuery("");
   };
 
+  const navActive = (panel: Panel) => activePanel === panel;
+
+  const onNav = (panel: Panel) => {
+    if (panel === "files" && activePanel === "case") {
+      const selectedId = useCaseStore.getState().selectedId;
+      if (selectedId) {
+        setCaseTab("materials");
+        return;
+      }
+    }
+    if (panel === "case") {
+      const { selectedId, cases } = useCaseStore.getState();
+      if (selectedId) {
+        setPanel("case");
+        return;
+      }
+      if (cases[0]) {
+        openCase(cases[0].id);
+        return;
+      }
+    }
+    setPanel(panel);
+  };
+
   const navButton = (
     panel: Panel,
     Icon: typeof Brain,
@@ -117,9 +146,9 @@ export function Sidebar() {
     <button
       key={panel}
       type="button"
-      onClick={() => setPanel(panel)}
+      onClick={() => onNav(panel)}
       className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm transition-colors duration-150 ${
-        activePanel === panel
+        navActive(panel)
           ? "bg-lebi-primary-soft text-lebi-primary font-medium"
           : "text-lebi-ink hover:bg-lebi-primary-soft"
       }`}
@@ -140,10 +169,17 @@ export function Sidebar() {
       onClick={() => openSession(session.path)}
     >
       <MessageSquare size={14} className="shrink-0 text-lebi-ink-muted" />
-      <span className="truncate flex-1 min-w-0 py-0.5">
+      <span
+        className={`truncate flex-1 min-w-0 py-0.5 ${
+          session.status === "done" ? "text-lebi-ink-muted" : ""
+        }`}
+      >
         {isNewSessionTitle(session.title)
           ? t("chat.defaultTitle")
           : session.title}
+        {session.status === "done" ? (
+          <span className="ml-1 text-[10px]">{t("work.done")}</span>
+        ) : null}
       </span>
       <button
         type="button"
@@ -219,12 +255,18 @@ export function Sidebar() {
     <aside className="w-64 h-full flex flex-col border-r border-lebi-line bg-lebi-paper">
       <div className="px-3 pt-3 pb-2 shrink-0">
         <div className="flex items-center gap-2 px-0.5 mb-3">
-          <img
-            src="./app-logo.png"
+          <BrandMark
+            status={license}
             alt={t("app.logoAlt")}
-            width={32}
-            height={32}
-            className="w-8 h-8 rounded-md shrink-0 ring-1 ring-lebi-line object-cover"
+            title={
+              license
+                ? `${t("license.ringHint")} · ${formatRemaining(
+                    license.remainingSecs,
+                    t as (k: string, p?: Record<string, string | number>) => string
+                  )}`
+                : t("license.ringHint")
+            }
+            onClick={() => setPanel("settings")}
           />
           <div className="min-w-0">
             <div className="text-[13px] font-semibold tracking-tight text-lebi-ink leading-snug truncate">
@@ -233,22 +275,6 @@ export function Sidebar() {
             <div className="text-[10px] text-lebi-ink-muted tracking-wide mt-0.5 truncate">
               {t("app.brandSub")}
             </div>
-            {license?.expiresAt && (
-              <button
-                type="button"
-                className="text-[10px] text-lebi-ink-muted hover:text-lebi-primary mt-0.5 truncate text-left"
-                onClick={() => setPanel("settings")}
-                title={t("license.sidebarLicensedTitle")}
-              >
-                {license.onTrial
-                  ? t("license.statusTrial")
-                  : t("license.statusLicensed")}
-                {" · "}
-                {t("license.until", {
-                  date: formatExpiresAt(license.expiresAt, language),
-                })}
-              </button>
-            )}
           </div>
         </div>
         <div className="flex items-center gap-1.5">
@@ -262,7 +288,7 @@ export function Sidebar() {
             }}
           >
             <Plus size={16} strokeWidth={2.25} />
-            {t("chat.new")}
+            {t("today.start")}
           </Button>
           <Button
             variant={searchOpen ? "secondary" : "ghost"}

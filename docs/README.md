@@ -22,10 +22,16 @@
 | [`project-map.md`](./project-map.md) | **项目全景地图**（产品目标、架构、已验收、缺口优先级） |
 | [`skills-map.md`](./skills-map.md) | **技能体系地图**（四层、五场景、元技能、缺口） |
 | [`records/`](./records/) | 变更台账：方案 → 实施 → 测试 → 验收（强制） |
+| [`full-project-scan-2026-09-07.md`](./full-project-scan-2026-09-07.md) | 全盘扫描与问题治理报告（不改代码） |
 | [`stability-audit-2026-07-24.md`](./stability-audit-2026-07-24.md) | 新功能前全量稳定性/可用性体检报告 |
 | [`gui-white-screen-debug.md`](./gui-white-screen-debug.md) | C2 白屏排查步骤（诊断页 / Web Inspector） |
 | [`developer-logging.md`](./developer-logging.md) | 开发者日志：路径、HERMES_LOG、关键步骤 |
 | [`ui-standard.md`](./ui-standard.md) | GUI 写法：零件 / token；服从 P1 写代码完成闸 |
+| [`spec/work-spine.md`](./spec/work-spine.md) | 已落地切片备忘（**不得**覆盖完整清单） |
+| [`spec/lebi-2.0-full-backlog.md`](./spec/lebi-2.0-full-backlog.md) | 2.0 改造编号索引 1–26（细节以原文为准） |
+| [`spec/lebi-2.0-source-full.md`](./spec/lebi-2.0-source-full.md) | 《项目方向分析》第 1–333 页**逐页全文** |
+| [`spec/lebi-2.0-by-item-full.md`](./spec/lebi-2.0-by-item-full.md) | 按条归页的原文全文（含全部 333 页） |
+| [`spec/source/lebi-direction-analysis.pdf`](./spec/source/lebi-direction-analysis.pdf) | 用户提供的原件 PDF |
 | （后续） | 构建说明、签名操作手册、设计备忘等 |
 
 ## 新增文档约定

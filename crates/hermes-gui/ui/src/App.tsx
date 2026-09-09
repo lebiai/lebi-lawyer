@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { Button, PageHeader } from "./components/ui";
 import { Sidebar } from "./components/layout/Sidebar";
 import { ChatView } from "./components/chat/ChatView";
+import { TodayWork } from "./components/work/TodayWork";
 import { MemoryPanel } from "./components/memory/MemoryPanel";
 import { SkillPanel } from "./components/skills/SkillPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -10,6 +11,7 @@ import { McpPanel } from "./components/mcp/McpPanel";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { ReflectPanel } from "./components/reflect/ReflectPanel";
 import { FilePanel } from "./components/files/FilePanel";
+import { CaseWorkspace } from "./components/case/CaseWorkspace";
 import { StatutePanel } from "./components/statute/StatutePanel";
 import { SetupWizard } from "./components/setup/SetupWizard";
 import { LicenseLockScreen } from "./components/license/LicenseLockScreen";
@@ -17,6 +19,7 @@ import { useLicenseStore } from "./store/licenseStore";
 import { AppDialogHost } from "./components/common/AppDialogHost";
 import { ToastHost } from "./components/common/ToastHost";
 import { useChatStore } from "./store/chatStore";
+import { useCaseStore } from "./store/caseStore";
 import { useNavStore, type Panel } from "./store/navStore";
 import { useUiStore } from "./store/uiStore";
 import type { TranslationKey } from "./i18n";
@@ -42,10 +45,15 @@ function hideLoading() {
   }
 }
 
-type WorkDrawer = Exclude<Panel, "chat" | "settings">;
+type WorkDrawer = Exclude<Panel, "chat" | "settings" | "work" | "case">;
 
 function isWorkDrawer(panel: Panel): panel is WorkDrawer {
-  return panel !== "chat" && panel !== "settings";
+  return (
+    panel !== "chat" &&
+    panel !== "settings" &&
+    panel !== "work" &&
+    panel !== "case"
+  );
 }
 
 const PANEL_TITLE_KEY: Record<WorkDrawer, TranslationKey> = {
@@ -81,19 +89,21 @@ function renderDrawerPanel(panel: WorkDrawer): ReactNode {
 function SecondaryColumn({ panel }: { panel: WorkDrawer }) {
   const setPanel = useNavStore((s) => s.setPanel);
   const t = useUiStore((s) => s.t);
+  const activeSessionId = useChatStore((s) => s.activeSessionId);
+  const back = () => setPanel(activeSessionId ? "chat" : "work");
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setPanel("chat");
+        back();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setPanel]);
+  }, [activeSessionId, setPanel]);
 
-  const close = () => setPanel("chat");
+  const close = () => back();
 
   return (
     <aside
@@ -132,7 +142,7 @@ function SettingsPage() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setPanel("chat");
+        setPanel("work");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -145,7 +155,7 @@ function SettingsPage() {
           title={t("nav.settings")}
           description={t("settings.pageHint")}
           actions={
-            <Button variant="secondary" onClick={() => setPanel("chat")}>
+            <Button variant="secondary" onClick={() => setPanel("work")}>
               {t("settings.backToWork")}
             </Button>
           }
@@ -162,6 +172,7 @@ function SettingsPage() {
 
 export default function App() {
   const { fetchSessions } = useChatStore();
+  const fetchCases = useCaseStore((s) => s.fetchCases);
   const { activePanel } = useNavStore();
   const setLanguage = useUiStore((s) => s.setLanguage);
   const needsSetup = useUiStore((s) => s.needsSetup);
@@ -170,7 +181,10 @@ export default function App() {
   const refreshLicense = useLicenseStore((s) => s.refresh);
 
   const settingsOpen = activePanel === "settings";
+  const workHome = activePanel === "work";
+  const caseOpen = activePanel === "case";
   const drawerOpen = isWorkDrawer(activePanel);
+  const hideChat = settingsOpen || workHome || caseOpen;
 
   useEffect(() => {
     // First successful App mount → safe to dismiss splash (sidebar is in tree).
@@ -182,6 +196,7 @@ export default function App() {
       fetchSessions().catch(() => {
         /* sessionsError lives in chatStore */
       });
+      void fetchCases();
       void refreshLicense();
       invoke<{ uiLanguage: string; needsSetup: boolean }>("get_config")
         .then((config) => {
@@ -220,10 +235,18 @@ export default function App() {
           </div>
         )}
         {/*
-          Chat stays mounted (stream / scroll) when opening materials etc.
-          Settings is a full page — not a right rail — so hide the workbench.
+          Chat stays mounted (stream / scroll). Settings is a full page.
+          「今天的工作」 is home. A case is a full page of tabs.
+          Work happens in chat, switched from the sidebar list.
         */}
-        <div className={settingsOpen ? "hidden" : "flex-1 min-h-0 flex"}>
+        {caseOpen && !settingsOpen && (
+          <div className="flex-1 min-h-0 flex flex-col">
+            <ErrorBoundary>
+              <CaseWorkspace />
+            </ErrorBoundary>
+          </div>
+        )}
+        <div className={hideChat ? "hidden" : "flex-1 min-h-0 flex"}>
           <div className="flex-1 min-w-0 min-h-0 h-full">
             <ErrorBoundary>
               <ChatView />
@@ -231,6 +254,13 @@ export default function App() {
           </div>
           {drawerOpen && <SecondaryColumn panel={activePanel} />}
         </div>
+        {workHome && !settingsOpen && (
+          <div className="flex-1 min-h-0 flex flex-col">
+            <ErrorBoundary>
+              <TodayWork />
+            </ErrorBoundary>
+          </div>
+        )}
         {settingsOpen && <SettingsPage />}
       </main>
       {needsSetup === true && (

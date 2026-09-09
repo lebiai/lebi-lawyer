@@ -31,6 +31,35 @@ docs/records/YYYYMMDD-短横线-英文或拼音-slug.md
 
 | 编号 | 标题 | 状态 | 日期 |
 |------|------|------|------|
+| [20260907-pack-c-experience](./20260907-pack-c-experience.md) | 包 C 经验闭环 | **待验收** | 2026-09-07 |
+| [20260907-pack-b-findable](./20260907-pack-b-findable.md) | 包 B 律师找得到 | **已验收** | 2026-09-07 |
+| [20260907-pack-a-data-honest](./20260907-pack-a-data-honest.md) | 包 A 数据诚实 | **已验收** | 2026-09-07 |
+| [20260907-full-project-scan](./20260907-full-project-scan.md) | 全盘扫描（不改代码） | **待确认** | 2026-09-07 |
+| [20260907-case-entry-time](./20260907-case-entry-time.md) | 案件内容记录进入时间 | **待验收** | 2026-09-07 |
+| [20260907-today-no-scenes](./20260907-today-no-scenes.md) | 今天的工作留侧栏、去掉场景卡 | **待验收** | 2026-09-07 |
+| [20260907-lawyer-says-it-writes](./20260907-lawyer-says-it-writes.md) | 律师怎么定性就怎么写 | **待验收** | 2026-09-07 |
+| [20260907-case-start-work](./20260907-case-start-work.md) | 案件页开始工作即归本案 | **待验收** | 2026-09-07 |
+| [20260907-case-tab-visual](./20260907-case-tab-visual.md) | 案件各栏做成卷宗页面 | **待验收** | 2026-09-07 |
+| [20260907-case-tabs](./20260907-case-tabs.md) | 案件页是 Tab，不是左右栏 | **待验收** | 2026-09-07 |
+| [20260907-case-two-pane](./20260907-case-two-pane.md) | 打开案件 = 左边状态、右边干活 | **已否决（布局）** | 2026-09-07 |
+| [20260907-case-board-not-form](./20260907-case-board-not-form.md) | 案件是看板，不是填表 | **待验收** | 2026-09-07 |
+| [20260907-person-not-a-form](./20260907-person-not-a-form.md) | 这个律师不是律师来填的表 | **待验收** | 2026-09-07 |
+| [20260907-l1-remaining-five](./20260907-l1-remaining-five.md) | L1 剩余五条一次做完 | **待验收** | 2026-09-07 |
+| [20260907-output-on-done](./20260907-output-on-done.md) | 完成工作即写入成果对象 | **待验收** | 2026-09-07 |
+| [20260907-person-table-sot](./20260907-person-table-sot.md) | 这个律师只活在 persons 表 | **待验收** | 2026-09-07 |
+| [20260907-case-workspace-tables](./20260907-case-workspace-tables.md) | 案件页只读写域表 | **待验收** | 2026-09-07 |
+| [20260906-l1-domain-storage](./20260906-l1-domain-storage.md) | L1 对象与存储（领域事实源） | **待验收** | 2026-09-06 |
+| [20260906-full-backlog-no-shrink](./20260906-full-backlog-no-shrink.md) | 2.0 完整清单入库（禁止缩小） | **已验收** | 2026-09-06 |
+| [20260906-close-loop](./20260906-close-loop.md) | 交差闭环：归档落到工作 · 完成回今天 | **待验收** | 2026-09-06 |
+| [20260906-scene-as-work](./20260906-scene-as-work.md) | 点场景 = 开一件有类型的工作 | **待验收** | 2026-09-06 |
+| [20260906-ia-skeleton](./20260906-ia-skeleton.md) | 操作骨架：名单不重复 · 案件进页 · 黑话收敛 | **已验收** | 2026-09-06 |
+| [20260905-materials-follow-context](./20260905-materials-follow-context.md) | 材料跟着当前工作/案件走 | **已验收** | 2026-09-06 |
+| [20260905-work-spine-writeback](./20260905-work-spine-writeback.md) | 脊柱第 3 刀：案件状态回写 | **已验收** | 2026-09-05 |
+| [20260905-work-spine-case-material](./20260905-work-spine-case-material.md) | 脊柱第 2 刀：案件 + 材料归属 | **已验收** | 2026-09-05 |
+| [20260905-work-spine](./20260905-work-spine.md) | 工作脊柱：Work 成为第一公民 | **已验收** | 2026-09-05 |
+| [20260828-logo-square-ring-message-align](./20260828-logo-square-ring-message-align.md) | 圆角方环 + AI 正文左对齐铺开 | **待验收** | 2026-08-28 |
+| [20260828-settings-logo-ring-shell](./20260828-settings-logo-ring-shell.md) | Logo 授权环 · 设置左对齐收起 · 去掉 AI 外框 | **待验收** | 2026-08-28 |
+| [20260828-settings-deepseek-pack](./20260828-settings-deepseek-pack.md) | 安装包英文名 / 法规库必装 / DeepSeek / 设置重整 | **待验收** | 2026-08-28 |
 | [20260827-license-key-release](./20260827-license-key-release.md) | API Key / 授权码 / 发布与升级 | **待验收** | 2026-08-27 |
 | [20260827-process-display-name](./20260827-process-display-name.md) | 进程/程序坞显示名：乐彼AI-超级律师 | **已验收** | 2026-08-27 |
 | [20260827-workbench-ia-polish](./20260827-workbench-ia-polish.md) | 今日/历史记录、消息时间、设置整页等 | **已验收** | 2026-08-27 |

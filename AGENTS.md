@@ -3,6 +3,11 @@
 > **本文件是仓库内所有 AI 助手与人类协作者的第一入口。**  
 > 做任何功能、重构、文档、打包决策前，先读完本节，再读权威文档。
 
+**2.0 改造（对照用户《项目方向分析》）：**  
+- **原文全文（禁止删节）：** [`docs/spec/source/lebi-direction-analysis.pdf`](./docs/spec/source/lebi-direction-analysis.pdf)、[`docs/spec/lebi-2.0-source-full.md`](./docs/spec/lebi-2.0-source-full.md)（第 1–333 页逐页）、[`docs/spec/lebi-2.0-by-item-full.md`](./docs/spec/lebi-2.0-by-item-full.md)（按条归页，含全部 333 页）。  
+- **编号清单：** [`docs/spec/lebi-2.0-full-backlog.md`](./docs/spec/lebi-2.0-full-backlog.md) 第 1–26 条。清单是索引，**细节以原文页为准**。  
+- 禁止自行缩小；禁止用 `docs/spec/work-spine.md` 裁掉清单。上下文满了重新打开原文文件，不以聊天纪要为准。用户给编号 N → 读该条下全部原页 → 做满。
+
 ---
 
 ## 产品定位（不可变）

@@ -73,9 +73,7 @@ fn identity_path() -> PathBuf {
 pub fn load_identity() -> Identity {
     let path = identity_path();
     if !path.exists() {
-        let identity = Identity::default();
-        let _ = save_identity(&identity);
-        return identity;
+        return Identity::default();
     }
 
     match std::fs::read_to_string(&path) {

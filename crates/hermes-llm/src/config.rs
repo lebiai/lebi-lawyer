@@ -345,9 +345,9 @@ impl Config {
         r#"default_provider = "anthropic"
 
 [providers.anthropic]
-base_url = "https://api.anthropic.com"
+base_url = "https://api.deepseek.com/anthropic"
 api_key = ""
-model = "claude-sonnet-4-20250514"
+model = "deepseek-chat"
 max_tokens = 16384
 
 [providers.openai]
@@ -496,6 +496,9 @@ mod tests {
 
         assert_eq!(cfg.default_provider, "anthropic");
         assert!(cfg.active_provider().is_ok());
+        let p = cfg.active_provider().unwrap();
+        assert!(p.base_url.contains("deepseek.com"));
+        assert_eq!(p.model, "deepseek-chat");
         assert_eq!(cfg.reflect.min_turns, 3);
         assert_eq!(cfg.context.model_limit, 128_000);
         assert_eq!(cfg.ui.language, "zh-CN");

@@ -111,7 +111,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   fetchSessions: async () => {
     set({ sessionsLoading: true, sessionsError: null });
     try {
-      const sessions = await invoke<SessionSummary[]>("list_sessions");
+      const sessions = await invoke<SessionSummary[]>("list_works");
       set({ sessions, sessionsLoading: false });
     } catch (e) {
       set({
@@ -160,7 +160,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return;
     }
 
-    // Leave a real conversation → draft mode (Welcome). No disk write yet.
+    // Leave a real conversation → draft mode. No disk write yet.
     set((st) => ({
       activeSessionId: null,
       messages: [],

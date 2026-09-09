@@ -92,7 +92,7 @@ const StreamingBubble = memo(function StreamingBubble({
       )}
 
       {text && (
-        <div className="w-full rounded-lg border border-lebi-line bg-lebi-surface px-5 py-4">
+        <div className="w-full">
           {heavy ? (
             <>
               <p className="text-[11px] text-lebi-ink-muted mb-2">

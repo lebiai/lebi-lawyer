@@ -11,6 +11,7 @@ mod industry_templates;
 mod logging;
 mod marketing_skills;
 mod state;
+mod work_tools;
 
 use state::AppState;
 use tauri::Manager;
@@ -146,10 +147,9 @@ fn main() {
                 Err(e) => {
                     tracing::error!(error = %e, "AppState::init failed");
                     let msg = format!(
-                        "初始化失败: {}\n\n请检查数据目录下的 config.toml（默认 ~/.lebi-superlawyer/config.toml，可用 HERMES_DATA_DIR 覆盖）。",
-                        e
+                        "{e}\n\n若提示法规库，请重新安装完整安装包（不要只拷贝一个程序文件）。\n配置目录：~/.lebi-superlawyer/"
                     );
-                    show_crash_dialog("乐彼AI-超级律师 — 启动失败", &msg);
+                    show_crash_dialog("乐彼AI-超级律师 — 无法启动", &msg);
                     eprintln!("{msg}");
                     return Err(e.into());
                 }
@@ -240,6 +240,40 @@ fn main() {
             commands::session::load_session,
             commands::session::delete_session,
             commands::session::rename_session,
+            commands::work::list_works,
+            commands::case::list_cases,
+            commands::case::get_case,
+            commands::case::create_case,
+            commands::case::update_case,
+            commands::case::attach_work_to_case,
+            commands::case::list_case_works,
+            commands::case::get_case_workspace,
+            commands::case::add_case_board_item,
+            commands::case::confirm_case_fact,
+            commands::case::remove_case_board_item,
+            commands::case::set_case_stage,
+            commands::case::mark_work_done,
+            commands::material::list_materials,
+            commands::material::ingest_material_bytes,
+            commands::material::ingest_material_path,
+            commands::material::promote_material_to_case,
+            commands::material::remember_material,
+            commands::material::set_material_role,
+            commands::material::confirm_material_knowledge,
+            commands::domain::get_local_person,
+            commands::domain::save_local_person,
+            commands::domain::list_domain_tasks,
+            commands::domain::create_domain_task,
+            commands::domain::set_domain_task_status,
+            commands::domain::list_domain_decisions,
+            commands::domain::create_domain_decision,
+            commands::domain::list_domain_outputs,
+            commands::domain::create_domain_output,
+            commands::domain::list_domain_agent_runs,
+            commands::domain::list_domain_memories,
+            commands::domain::create_domain_memory,
+            commands::domain::list_domain_experiences,
+            commands::domain::list_storage_layers,
             commands::memory::list_memories,
             commands::memory::create_memory,
             commands::memory::delete_memory,

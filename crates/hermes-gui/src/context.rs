@@ -13,6 +13,10 @@ pub struct ContextSources<'a> {
     pub tools: &'a [ToolSpec],
     pub workspace_root: &'a str,
     pub limits: ContextLimits,
+    /// Current work + case snapshot (minimum sufficient context).
+    pub work_snapshot: Option<String>,
+    /// `works.kind` — injects the matching industry skill for this turn.
+    pub work_kind: Option<String>,
 }
 
 impl<'a> ContextSources<'a> {
@@ -48,7 +52,7 @@ impl<'a> ContextSources<'a> {
              2. **查法条走法规库**：需要法条/司法解释时优先 statute_search → statute_get 取全文；**禁止**无检索背条号。法规库 ≠ 用户知识库。\n\
              3. **经验库不是事实源**：裁判文书/合同分析以原文为准。默认**不要**在分析开始时 knowledge_search；仅当用户开启「参考经验库」或明确要求对比类案时再搜。引用须标注「【经验库·非本案原文】」+案号；策略参考用路径/规则卡，禁止填补本案未写事实。\n\
              4. **禁止分析中自动入库**：分析过程中**不要**调用 knowledge_save/knowledge_relate。\
-完整裁判文书分析只能由用户点界面「保存到知识库」预览确认（按案号去重更新）。\
+完整裁判文书分析只能由用户点界面「记入办案经验」预览确认（按案号去重更新）。\
 若误调 knowledge_save 写入长报告会被拦截。用户明确要求保存**短**规则/策略卡片时再协助。\n\
              5. **搜索节制**：web_search 同一问题最多 1 次；若返回限流/失败，**禁止再次 web_search**，说明「暂无法联网检索」并用已有材料继续。引用网页必须标【网页·未核验】。\n\
              6. **工具参数必须短**：模型生成工具 JSON 有长度上限，**超长参数会被截断并失败**。\n\
@@ -65,7 +69,12 @@ impl<'a> ContextSources<'a> {
                    - 成功后系统会打开文件；\n\
                 (4) **对话只回 1～3 句**（已生成/路径/已打开），禁止贴全文；\n\
                 (5) 无母版时才用 template_*（Markdown 兜底）。\n\
-             9. **做成模板**：`file_template_import`，提醒脱敏。\n\n"
+             9. **做成模板**：`file_template_import`，提醒脱敏。\n\
+             10. **案件状态回写**：当前工作已挂案件时，用 `case_update_state` 写短句（勿贴全文）。\
+**律师怎么定性就怎么写**：说是证据 → `add_evidence`（title=本回合文件名）；说是争议点 → `add_issues`；亲口陈述的事实 → `add_stated_facts`（已确认）。\
+你从材料里自己抽的事实才用 `add_facts`（未确认）。\
+若你认为定性有误，只在回复里提醒一句，**仍然写入**，禁止拦、禁止要求律师再点确认才落库。\
+未挂案件时禁止调用。案件状态 ≠ 经验库，禁止用 knowledge_save 代替。\n\n"
         );
 
         if let Some(b) = self.base {
@@ -79,10 +88,17 @@ impl<'a> ContextSources<'a> {
             buf.push_str("\n\n");
         }
 
+        if let Some(snap) = &self.work_snapshot {
+            if !snap.trim().is_empty() {
+                buf.push_str(snap.trim());
+                buf.push_str("\n\n");
+            }
+        }
+
         // Tell the AI about uploaded files in the workspace
-        buf.push_str("## 用户上传的文件\n\n");
-        buf.push_str("用户上传的文件保存在工作区目录的 `uploads` 子目录中，\n");
-        buf.push_str("文件路径会在对话中用「文件路径」标注。\n\n");
+        buf.push_str("## 用户材料\n\n");
+        buf.push_str("材料是业务对象。原件在 `materials/original/{id}.ext`（数据根与工作区各一份）；解析文本在 `materials/extracted/`。旧文件可能仍在 `materials/{id}/` 或 `uploads/`。\n");
+        buf.push_str("对话里会用「文件路径」标出可读路径；用 convert/read 读取。\n\n");
 
         buf.push_str("### 文件转换\n\n");
         buf.push_str("使用 `convert` 工具将 PDF、DOCX、DOC 文件转换为可读文本。\n\n");
@@ -108,7 +124,7 @@ impl<'a> ContextSources<'a> {
         buf.push_str("7. **分析时严格按 case-analysis 技能的模板输出**，章节标题和顺序不可更改\n");
         buf.push_str("8. **完整报告必须在 text 中输出给用户**，不能只写在 thinking 中\n");
         buf.push_str(
-            "9. 报告结尾可提示用户使用回复**下方**的「保存到知识库」与「导出 Word」；\
+            "9. 报告结尾可提示用户使用回复**下方**的「记入办案经验」与「导出 Word」；\
 **禁止**假装已入库或已导出\n\n",
         );
 
@@ -160,8 +176,25 @@ impl<'a> ContextSources<'a> {
             user_query,
             self.limits.triggered_skill_cap,
         );
-        // Product path: judgment-doc analysis must load case-analysis even if
-        // Chinese token matching is weak (2-char triggers dropped by matcher).
+        if let Some(name) = hermes_work::skill_name_for_kind(
+            self.work_kind.as_deref().unwrap_or(""),
+        ) {
+            if !matched.iter().any(|s| s.frontmatter.name == name) {
+                if let Some(skill) = self
+                    .all_skills
+                    .iter()
+                    .find(|s| s.frontmatter.name == name)
+                {
+                    matched.insert(0, skill);
+                    let cap = self.limits.triggered_skill_cap.max(1);
+                    if matched.len() > cap {
+                        matched.truncate(cap);
+                    }
+                }
+            }
+        }
+        // Untyped work: judgment-doc analysis must still load case-analysis
+        // if Chinese token matching is weak (2-char triggers dropped by matcher).
         if should_force_case_analysis(user_query)
             && !matched.iter().any(|s| s.frontmatter.name == "case-analysis")
         {
@@ -233,6 +266,8 @@ mod tests {
             tools: &[],
             workspace_root: "/tmp",
             limits: ContextLimits::default(),
+            work_snapshot: None,
+            work_kind: None,
         }
     }
 
@@ -249,5 +284,19 @@ mod tests {
             !s.contains("不存在的「导出 Word」"),
             "must not claim the button is missing"
         );
+    }
+
+    #[test]
+    fn skill_name_follows_work_kind() {
+        assert_eq!(
+            hermes_work::skill_name_for_kind("contract-review"),
+            Some("contract-review")
+        );
+        assert_eq!(
+            hermes_work::skill_name_for_kind("case-analysis"),
+            Some("case-analysis")
+        );
+        assert_eq!(hermes_work::skill_name_for_kind("statute"), None);
+        assert_eq!(hermes_work::skill_name_for_kind(""), None);
     }
 }

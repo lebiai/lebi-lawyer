@@ -27,12 +27,14 @@ hermes-turn = { workspace = true }
 hermes-convert = { workspace = true }
 hermes-knowledge = { workspace = true }
 hermes-law-corpus = { workspace = true }
+hermes-work = { workspace = true }
 hermes-files = { workspace = true }
 base64 = "0.22"
 rusqlite = { version = "0.34", features = ["bundled"] }
 uuid = { workspace = true }
 tauri = { version = "2", features = [] }
 tokio = { workspace = true }
+async-trait = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }

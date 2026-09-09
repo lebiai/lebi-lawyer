@@ -20,7 +20,7 @@ import {
   BookmarkPlus,
 } from "lucide-react";
 import { useUiStore } from "../../store/uiStore";
-import { useChatStore } from "../../store/chatStore";
+import { useChatStore, isNewSessionTitle } from "../../store/chatStore";
 import {
   confirmTemplateImport,
   importTemplateFromBytes,
@@ -33,7 +33,11 @@ import { toast } from "../../utils/toast";
 import { askWithMaterial } from "../../utils/askWithMaterial";
 import { lawyerTemplateDraft } from "../../utils/templateStart";
 import { confirmWorkTarget } from "../../utils/workTarget";
-import { Button } from "../ui";
+import type { MaterialItem } from "../../types";
+import { Button, EmptyState } from "../ui";
+import { useCaseStore } from "../../store/caseStore";
+import { useNavStore } from "../../store/navStore";
+import { MaterialScopeList, type MaterialScope } from "./MaterialScopeList";
 
 interface FileEntry {
   name: string;
@@ -130,12 +134,44 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+type Surface = "work" | "case" | "unfiled" | "files" | "templates";
+
 export function FilePanel() {
   const t = useUiStore((s) => s.t);
+  const setPanel = useNavStore((s) => s.setPanel);
   const setPendingInputDraft = useChatStore((s) => s.setPendingInputDraft);
   const [ws, setWs] = useState<WorkspaceInfo | null>(null);
-  const [viewMode, setViewMode] = useState<"files" | "templates">("files");
-  const [cwd, setCwd] = useState("uploads");
+  const [matEpoch, setMatEpoch] = useState(0);
+  const [cwd, setCwd] = useState("documents");
+  const [unfiledCount, setUnfiledCount] = useState(0);
+  const activeSessionId = useChatStore((s) => s.activeSessionId);
+  const session = useChatStore((s) =>
+    s.sessions.find((x) => x.id === s.activeSessionId)
+  );
+  const selectedCaseId = useCaseStore((s) => s.selectedId);
+  const cases = useCaseStore((s) => s.cases);
+  /** Case of the current work; leftover selected case only when no work is open. */
+  const caseId = activeSessionId ? (session?.caseId ?? null) : selectedCaseId;
+  const hasWork = Boolean(activeSessionId);
+  const hasCase = Boolean(caseId);
+  const hasContext = hasWork || hasCase;
+  const [surface, setSurface] = useState<Surface>(() =>
+    activeSessionId ? "work" : caseId ? "case" : "work"
+  );
+  const contextKey = `${activeSessionId ?? ""}:${caseId ?? ""}`;
+  const prevContextKey = useRef(contextKey);
+  useEffect(() => {
+    if (prevContextKey.current === contextKey) return;
+    prevContextKey.current = contextKey;
+    setSurface((cur) => {
+      if (cur === "unfiled" || cur === "files" || cur === "templates") return cur;
+      return activeSessionId ? "work" : caseId ? "case" : "work";
+    });
+  }, [contextKey, activeSessionId, caseId]);
+  const viewMode: "materials" | "files" | "templates" =
+    surface === "templates" ? "templates" : surface === "files" ? "files" : "materials";
+  const matScope: MaterialScope =
+    surface === "case" ? "case" : surface === "unfiled" ? "unfiled" : "work";
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [fileTemplates, setFileTemplates] = useState<FileTemplateItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -165,8 +201,8 @@ export function FilePanel() {
     invoke<WorkspaceInfo>("files_workspace_info")
       .then((info) => {
         setWs(info);
-        setCwd(info.uploadsRel);
-        return loadList(info.uploadsRel);
+        setCwd(info.documentsRel);
+        return undefined;
       })
       .catch((e) => toast.error(String(e)));
   }, [loadList]);
@@ -176,6 +212,12 @@ export function FilePanel() {
     if (searchHits !== null) return;
     loadList(cwd);
   }, [cwd, loadList, searchHits, viewMode]);
+
+  useEffect(() => {
+    invoke<MaterialItem[]>("list_materials", { scope: "unfiled" })
+      .then((list) => setUnfiledCount(list.length))
+      .catch(() => setUnfiledCount(0));
+  }, [matEpoch]);
 
   const loadFileTemplates = useCallback(async () => {
     setLoading(true);
@@ -191,15 +233,47 @@ export function FilePanel() {
   }, []);
 
   const go = (path: string) => {
-    setViewMode("files");
+    setSurface("files");
     setQuery("");
     setSearchHits(null);
     setPreview(null);
     setCwd(path);
   };
 
+  const onIngestMaterialFiles = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setBusy(true);
+    try {
+      const names: string[] = [];
+      for (const file of Array.from(files)) {
+        if (file.size > 20 * 1024 * 1024) {
+          toast.error(t("chat.fileTooLarge", { names: file.name, limit: "20" }));
+          continue;
+        }
+        const data = await fileToBase64(file);
+        await invoke("ingest_material_bytes", {
+          name: file.name,
+          mime: file.type || "",
+          data,
+          sessionId: surface === "unfiled" ? null : activeSessionId,
+          caseId: surface === "case" ? caseId ?? null : null,
+        });
+        names.push(file.name);
+      }
+      setMatEpoch((n) => n + 1);
+      if (names.length > 0) {
+        toast.success(t("files.uploadOk", { name: names.join("、") }));
+      }
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setBusy(false);
+      if (materialUploadRef.current) materialUploadRef.current.value = "";
+    }
+  };
+
   const showTemplates = () => {
-    setViewMode("templates");
+    setSurface("templates");
     setQuery("");
     setSearchHits(null);
     setPreview(null);
@@ -352,7 +426,7 @@ export function FilePanel() {
         e.relativePath.replace(/\\/g, "/"),
         name
       );
-      setViewMode("templates");
+      setSurface("templates");
       await loadFileTemplates();
       toast.success(t("files.templateUploaded", { name: meta.name }));
     } catch (err) {
@@ -613,15 +687,47 @@ export function FilePanel() {
     ? searchHits.map((h) => h.entry)
     : entries;
 
+  const followCaption = (() => {
+    if (surface === "unfiled") return t("files.matUnfiledHint");
+    if (surface === "files" || surface === "templates") return "";
+    if (!hasContext) return "";
+    if (surface === "case") {
+      const name = cases.find((c) => c.id === caseId)?.title;
+      return name
+        ? t("files.matFollowCaseNamed", { title: name })
+        : t("files.matFollowCase");
+    }
+    const raw = session?.title;
+    const name = isNewSessionTitle(raw) ? t("chat.defaultTitle") : raw || "";
+    return name
+      ? t("files.matFollowWorkNamed", { title: name })
+      : t("files.matFollowWork");
+  })();
+
+  const showMaterialUpload =
+    viewMode === "files" ||
+    (viewMode === "materials" && (hasContext || surface === "unfiled"));
+
   return (
     <div className="flex-1 flex flex-col h-full min-h-0">
       <header className="shrink-0 border-b border-lebi-line px-4 py-3 space-y-2">
-        <div className="flex items-center justify-end gap-2">
-          <div className="flex items-center gap-1 flex-wrap justify-end">
+        <div className="flex items-center justify-between gap-2">
+          {followCaption ? (
+            <p className="text-xs text-lebi-ink-muted truncate min-w-0">
+              {followCaption}
+            </p>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-1 flex-wrap justify-end shrink-0">
             <button
               type="button"
               onClick={() =>
-                viewMode === "templates" ? loadFileTemplates() : loadList(cwd)
+                viewMode === "templates"
+                  ? loadFileTemplates()
+                  : viewMode === "materials"
+                    ? setMatEpoch((n) => n + 1)
+                    : loadList(cwd)
               }
               disabled={loading || busy}
               className="p-1.5 rounded hover:bg-lebi-paper"
@@ -629,14 +735,18 @@ export function FilePanel() {
             >
               <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
             </button>
-            {viewMode === "files" && (
+            {showMaterialUpload && (
               <>
                 <input
                   ref={materialUploadRef}
                   type="file"
                   multiple
                   className="hidden"
-                  onChange={(ev) => onUploadMaterialFiles(ev.target.files)}
+                  onChange={(ev) =>
+                    viewMode === "materials"
+                      ? onIngestMaterialFiles(ev.target.files)
+                      : onUploadMaterialFiles(ev.target.files)
+                  }
                 />
                 <Button
                   type="button"
@@ -647,6 +757,7 @@ export function FilePanel() {
                   <Upload size={13} />
                   {t("files.uploadHere")}
                 </Button>
+                {viewMode === "files" && (
                 <button
                   type="button"
                   onClick={mkdir}
@@ -656,6 +767,7 @@ export function FilePanel() {
                 >
                   <FolderPlus size={16} />
                 </button>
+                )}
               </>
             )}
             {viewMode === "templates" && (
@@ -692,43 +804,70 @@ export function FilePanel() {
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            onClick={() => go(ws?.uploadsRel ?? "uploads")}
-            className={`text-xs px-2.5 py-1 rounded-full border ${
-              viewMode === "files" &&
-              (cwd === "uploads" || cwd.startsWith("uploads/"))
-                ? "border-lebi-primary bg-lebi-primary-soft text-lebi-primary"
-                : "border-lebi-line text-lebi-ink-muted"
-            }`}
+        {(hasWork || hasCase) && (
+          <div className="flex flex-wrap gap-1.5">
+            {hasWork && (
+              <ScopeChip
+                active={surface === "work"}
+                onClick={() => {
+                  setSurface("work");
+                  setPreview(null);
+                  setSearchHits(null);
+                }}
+              >
+                {t("files.matWork")}
+              </ScopeChip>
+            )}
+            {hasCase && (
+              <ScopeChip
+                active={surface === "case"}
+                onClick={() => {
+                  setSurface("case");
+                  setPreview(null);
+                  setSearchHits(null);
+                }}
+              >
+                {t("files.matCase")}
+              </ScopeChip>
+            )}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-0.5 -ml-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setSurface("unfiled");
+              setPreview(null);
+              setSearchHits(null);
+            }}
+            className={surface === "unfiled" ? "text-lebi-primary" : undefined}
           >
-            {t("files.uploads")}
-          </button>
-          <button
-            type="button"
+            {unfiledCount > 0
+              ? t("files.matUnfiledCount", { n: unfiledCount })
+              : t("files.matUnfiled")}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => go(ws?.documentsRel ?? "documents")}
-            className={`text-xs px-2.5 py-1 rounded-full border ${
-              viewMode === "files" &&
+            className={
+              surface === "files" &&
               (cwd === "documents" || cwd.startsWith("documents/"))
-                ? "border-lebi-primary bg-lebi-primary-soft text-lebi-primary"
-                : "border-lebi-line text-lebi-ink-muted"
-            }`}
+                ? "text-lebi-primary"
+                : undefined
+            }
           >
             {t("files.documents")}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={showTemplates}
-            className={`text-xs px-2.5 py-1 rounded-full border inline-flex items-center gap-1 ${
-              viewMode === "templates"
-                ? "border-lebi-primary bg-lebi-primary-soft text-lebi-primary"
-                : "border-lebi-line text-lebi-ink-muted"
-            }`}
+            className={surface === "templates" ? "text-lebi-primary" : undefined}
           >
-            <FileStack size={12} />
             {t("files.templates")}
-          </button>
+          </Button>
         </div>
 
         {viewMode === "files" && (
@@ -782,6 +921,35 @@ export function FilePanel() {
 
       <div className="flex-1 flex min-h-0">
         <div className="flex-1 overflow-y-auto p-2">
+          {viewMode === "materials" && !hasContext && surface !== "unfiled" && (
+            <EmptyState
+              title={t("files.matFollowNoneTitle")}
+              description={t("files.matFollowNone")}
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button onClick={() => setPanel("work")}>
+                    {t("files.matGoToday")}
+                  </Button>
+                  {unfiledCount > 0 && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => setSurface("unfiled")}
+                    >
+                      {t("files.matSeeUnfiled")}
+                    </Button>
+                  )}
+                </div>
+              }
+            />
+          )}
+          {viewMode === "materials" && (hasContext || surface === "unfiled") && (
+            <MaterialScopeList
+              key={`${matScope}-${matEpoch}-${activeSessionId ?? ""}-${caseId ?? ""}`}
+              scope={matScope}
+              caseId={caseId}
+              onUpload={() => materialUploadRef.current?.click()}
+            />
+          )}
           {loading && (
             <p className="text-sm text-lebi-ink-muted text-center py-8">{t("files.loading")}</p>
           )}
@@ -1007,6 +1175,30 @@ export function FilePanel() {
         </footer>
       )}
     </div>
+  );
+}
+
+function ScopeChip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`text-xs px-2.5 py-1 rounded-full border ${
+        active
+          ? "border-lebi-primary bg-lebi-primary-soft text-lebi-primary"
+          : "border-lebi-line text-lebi-ink-muted"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 

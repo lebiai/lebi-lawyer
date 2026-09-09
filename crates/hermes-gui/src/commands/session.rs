@@ -20,6 +20,14 @@ pub struct SessionSummary {
     /// File mtime (last JSONL append). Used to group 今日 vs 历史.
     pub updated_at: String,
     pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub case_id: Option<String>,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub work_type: String,
 }
 
 #[derive(Serialize)]
@@ -154,6 +162,10 @@ pub async fn list_sessions() -> Result<Vec<SessionSummary>, GuiError> {
                     created_at: peek.created_at.clone(),
                     updated_at: file_updated_at(&path, &peek.created_at),
                     path: path.to_string_lossy().into_owned(),
+                    work_id: None,
+                    case_id: None,
+                    kind: String::new(),
+                    work_type: String::new(),
                 });
             }
             Err(e) => {
@@ -165,7 +177,11 @@ pub async fn list_sessions() -> Result<Vec<SessionSummary>, GuiError> {
 }
 
 #[tauri::command]
-pub async fn new_session(state: State<'_, AppState>) -> Result<SessionSummary, GuiError> {
+pub async fn new_session(
+    state: State<'_, AppState>,
+    kind: Option<String>,
+    title: Option<String>,
+) -> Result<SessionSummary, GuiError> {
     let model = state.model();
     let provider = state
         .config
@@ -195,12 +211,62 @@ pub async fn new_session(state: State<'_, AppState>) -> Result<SessionSummary, G
         },
     );
 
+    let initial_title = title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(NEW_SESSION_TITLE);
+
+    if let Err(e) = super::work::record_new_session(
+        &state,
+        &id,
+        &path,
+        &created_at,
+        initial_title,
+    ) {
+        tracing::warn!(error = %e, "record work for new session");
+    }
+
+    let kind = kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    if !kind.is_empty() {
+        if let Ok(db) = super::work::lock_db(&state) {
+            let _ = hermes_work::set_work_kind_by_session_id(
+                &db,
+                &id,
+                kind,
+                Some(initial_title),
+            );
+        }
+    }
+
+    let (work_id, case_id, stored_kind, stored_title, stored_type) =
+        match super::work::lock_db(&state).ok().and_then(|db| {
+            hermes_work::work_by_session_id(&db, &id).ok().flatten()
+        }) {
+            Some(w) => (Some(w.id), w.case_id, w.kind, w.title, w.work_type),
+            None => (
+                None,
+                None,
+                kind.to_string(),
+                initial_title.to_string(),
+                hermes_work::WORK_TYPE_CHAT.to_string(),
+            ),
+        };
+
     Ok(SessionSummary {
         id,
-        title: NEW_SESSION_TITLE.into(),
+        title: stored_title,
         created_at: created_at.clone(),
         updated_at: created_at,
         path: path.to_string_lossy().into_owned(),
+        work_id,
+        case_id,
+        kind: stored_kind,
+        work_type: stored_type,
     })
 }
 
@@ -306,6 +372,10 @@ pub async fn delete_session(
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| GuiError::Session(e.to_string()))?;
     }
+    let path_str = path.to_string_lossy();
+    if let Err(e) = super::work::remove_for_path(&state, path_str.as_ref()) {
+        tracing::warn!(error = %e, "delete work row");
+    }
     Ok(())
 }
 
@@ -331,6 +401,8 @@ pub async fn rename_session(
                 .writer
                 .append(&SessionEvent::Title(title.clone()))
                 .map_err(|e| GuiError::Session(e.to_string()))?;
+            let path_str = path.to_string_lossy();
+            let _ = super::work::sync_title(&state, path_str.as_ref(), &title);
             return Ok(title);
         }
     }
@@ -342,5 +414,7 @@ pub async fn rename_session(
     writer
         .append(&SessionEvent::Title(title.clone()))
         .map_err(|e| GuiError::Session(e.to_string()))?;
+    let path_str = path.to_string_lossy();
+    let _ = super::work::sync_title(&state, path_str.as_ref(), &title);
     Ok(title)
 }

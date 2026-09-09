@@ -1,4 +1,4 @@
-/** UI gate: which assistant replies can offer「保存到知识库」. */
+/** UI gate: which assistant replies can offer「记入办案经验」. */
 
 export function looksLikeCaseAnalysisReport(text: string): boolean {
   if (!text || text.length < 400) return false;

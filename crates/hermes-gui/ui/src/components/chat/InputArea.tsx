@@ -85,7 +85,6 @@ function extLabel(name: string): string {
 
 /**
  * Unified floating composer: attachments + textarea + tools + send in one card.
- * Shared by ChatView and WelcomePanel.
  */
 export function InputArea() {
   const [input, setInput] = useState("");
@@ -282,10 +281,10 @@ export function InputArea() {
   const canSend = (input.trim().length > 0 || attachments.length > 0) && !isStreaming;
 
   return (
-    <div className="shrink-0 px-4 pb-4 pt-1">
+    <div className="shrink-0 px-6 pb-4 pt-1">
       <div
         className={[
-          "max-w-[48rem] mx-auto relative rounded-lg border bg-lebi-surface shadow-sm transition-shadow duration-150",
+          "w-full relative rounded-lg border bg-lebi-surface shadow-sm transition-shadow duration-150",
           focused
             ? "border-lebi-primary ring-2 ring-lebi-primary/20"
             : "border-lebi-line",

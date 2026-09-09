@@ -35,6 +35,7 @@ pub fn export_to_docx(
     state: State<'_, AppState>,
     markdown: String,
     title: Option<String>,
+    session_id: Option<String>,
 ) -> Result<ExportResult, GuiError> {
     let md = markdown.trim();
     if md.is_empty() {
@@ -64,6 +65,23 @@ pub fn export_to_docx(
         .map_err(|e| GuiError::Internal(format!("生成 Word 失败: {e}")))?;
 
     let (materials_path, materials_relative) = copy_to_materials(&state, &path, &file_name);
+    if let Some(rel) = materials_relative.as_deref() {
+        match crate::commands::material::ingest_existing_rel(
+            &state,
+            rel,
+            hermes_work::SRC_AGENT_OUTPUT,
+            session_id.as_deref(),
+            None,
+        ) {
+            Ok(ingested) => {
+                if let Err(e) = record_export_output(&state, session_id.as_deref(), &safe_title, &ingested.material.id)
+                {
+                    tracing::warn!(error = %e, "export: output object failed");
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "export: ingest as work material failed"),
+        }
+    }
 
     Ok(ExportResult {
         path: path.to_string_lossy().into_owned(),
@@ -71,6 +89,36 @@ pub fn export_to_docx(
         materials_path,
         materials_relative,
     })
+}
+
+fn record_export_output(
+    state: &AppState,
+    session_id: Option<&str>,
+    title: &str,
+    material_id: &str,
+) -> Result<(), GuiError> {
+    let db = crate::commands::work::lock_db(state)?;
+    let mut o = hermes_work::Output::new("legal_opinion", title);
+    o.material_id = Some(material_id.to_string());
+    if let Some(sid) = session_id.filter(|s| !s.is_empty()) {
+        if let Some(w) = hermes_work::work_by_session_id(&db, sid)
+            .map_err(|e| GuiError::Internal(e.to_string()))?
+        {
+            o.work_id = Some(w.id);
+            o.case_id = w.case_id;
+        }
+    }
+    hermes_work::insert_output(&db, &o).map_err(|e| GuiError::Internal(e.to_string()))?;
+    let mut run = hermes_work::AgentRun::new();
+    run.work_id = o.work_id.clone();
+    run.case_id = o.case_id.clone();
+    run.result = format!("output:{}", o.id);
+    run.materials_json = serde_json::to_string(&[material_id]).unwrap_or_else(|_| "[]".into());
+    let _ = hermes_work::insert_agent_run(&db, &run);
+    if let Some(cid) = o.case_id.as_deref() {
+        let _ = hermes_work::rebuild_case_snapshot(&db, cid);
+    }
+    Ok(())
 }
 
 /// Best-effort copy into lawyer materials so FilePanel can open the export.

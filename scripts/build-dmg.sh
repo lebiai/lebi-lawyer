@@ -94,6 +94,21 @@ if [ -n "$APP" ]; then
   echo "==> Verified 法规库 in app: $CORPUS_IN_APP ($(du -h "$CORPUS_IN_APP" | cut -f1))"
 fi
 
+# Installer download name must be ASCII (productName may stay Chinese for .app).
+VER="$(grep -E '"version"' "$GUI_DIR/tauri.conf.json" | head -1 | sed -E 's/.*"version": *"([^"]+)".*/\1/')"
+ARCH="$(uname -m)"
+case "$ARCH" in
+  arm64) ARCH_TAG="aarch64" ;;
+  x86_64) ARCH_TAG="x64" ;;
+  *) ARCH_TAG="$ARCH" ;;
+esac
+ENGLISH_DMG="$DMG_DIR/LEBI-superlawyer_${VER}_${ARCH_TAG}.dmg"
+if [ "$(basename "$DMG")" != "$(basename "$ENGLISH_DMG")" ]; then
+  rm -f "$ENGLISH_DMG"
+  mv "$DMG" "$ENGLISH_DMG"
+  DMG="$ENGLISH_DMG"
+fi
+
 echo
 echo "Built DMG: $DMG"
 echo "Size:      $(du -h "$DMG" | cut -f1)"

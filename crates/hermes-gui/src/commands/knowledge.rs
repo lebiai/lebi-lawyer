@@ -12,6 +12,10 @@ use tauri::State;
 use crate::error::GuiError;
 use crate::state::AppState;
 
+/// Hard cap so a lawyer (or a paste) cannot dump a full report into one card.
+const MAX_COMMIT_CHARS: usize = 4000;
+const MIN_COMMIT_CHARS: usize = 20;
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct KnowledgeItem {
@@ -24,7 +28,7 @@ pub struct KnowledgeItem {
     pub created_at: String,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistResult {
     pub case_id: String,
@@ -540,21 +544,39 @@ pub fn preview_case_persist(
     })
 }
 
-/// Commit user-selected (and possibly edited) drafts.
+/// Commit user-selected (and possibly edited) short cards.
+/// Full analysis reports are work product, not reusable knowledge — rejected here.
 #[tauri::command]
 pub fn commit_case_persist(
     state: State<'_, AppState>,
+    drafts: Vec<PersistDraft>,
+) -> Result<PersistResult, GuiError> {
+    let db = state
+        .knowledge_db
+        .lock()
+        .map_err(|e| GuiError::Internal(format!("knowledge db lock: {e}")))?;
+    write_selected_drafts(&db, drafts)
+}
+
+/// One-shot persist used to skip the preview. Lawyer must confirm short cards in UI.
+#[tauri::command]
+pub fn persist_case_analysis(
+    _state: State<'_, AppState>,
+    _markdown: String,
+) -> Result<PersistResult, GuiError> {
+    Err(GuiError::Internal(
+        "请在对话文末点「记入办案经验」，勾选短卡片后再写入。".into(),
+    ))
+}
+
+fn write_selected_drafts(
+    db: &rusqlite::Connection,
     drafts: Vec<PersistDraft>,
 ) -> Result<PersistResult, GuiError> {
     let selected: Vec<_> = drafts.into_iter().filter(|d| d.selected).collect();
     if selected.is_empty() {
         return Err(GuiError::Internal("请至少勾选一条再保存。".into()));
     }
-
-    let db = state
-        .knowledge_db
-        .lock()
-        .map_err(|e| GuiError::Internal(format!("knowledge db lock: {e}")))?;
 
     let mut any_updated = false;
     let mut n_updated = 0usize;
@@ -567,18 +589,30 @@ pub fn commit_case_persist(
 
     for d in &selected {
         if d.source_ref.trim().is_empty() {
-            return Err(GuiError::Internal("案号（source_ref）不能为空。".into()));
+            return Err(GuiError::Internal("来源（source_ref）不能为空。".into()));
         }
-        if d.content.trim().chars().count() < 20 {
+        let content = d.content.trim();
+        if content.contains("完整分析见会话") {
+            return Err(GuiError::Internal(
+                "含「完整分析见会话」，不能入库。请改成可复用要点后再保存。".into(),
+            ));
+        }
+        let n_chars = content.chars().count();
+        if n_chars < MIN_COMMIT_CHARS {
             return Err(GuiError::Internal(format!(
                 "「{}」正文过短，请检查。",
+                d.title
+            )));
+        }
+        if n_chars > MAX_COMMIT_CHARS {
+            return Err(GuiError::Internal(format!(
+                "「{}」超过短卡上限（{MAX_COMMIT_CHARS} 字），请删成可复用要点后再写入。",
                 d.title
             )));
         }
         let et = EntryType::from_str(&d.entry_type).ok_or_else(|| {
             GuiError::Internal(format!("无效类型: {}", d.entry_type))
         })?;
-        // Display case number: strip #rule-n / #pathway / #evidence suffix
         case_number = d
             .source_ref
             .split('#')
@@ -587,11 +621,11 @@ pub fn commit_case_persist(
             .to_string();
         let mut this_updated = false;
         let id = upsert_by_source(
-            &db,
+            db,
             et,
             &d.source_ref,
             &d.title,
-            &d.content,
+            content,
             &d.summary,
             d.tags.clone(),
             &mut this_updated,
@@ -611,20 +645,19 @@ pub fn commit_case_persist(
         }
     }
 
-    // Link rule / pathway / evidence cards to the case index card
     if !case_id.is_empty() {
         for rule_id in &rule_ids {
-            if let Err(e) = relations::add_relation(&db, rule_id, &case_id, "derived_from") {
+            if let Err(e) = relations::add_relation(db, rule_id, &case_id, "derived_from") {
                 tracing::warn!(error = %e, "relate rule→case failed");
             }
         }
         if !strategy_id.is_empty() {
-            if let Err(e) = relations::add_relation(&db, &strategy_id, &case_id, "applies_to") {
+            if let Err(e) = relations::add_relation(db, &strategy_id, &case_id, "applies_to") {
                 tracing::warn!(error = %e, "relate strategy→case failed");
             }
         }
         for eid in &evidence_ids {
-            if let Err(e) = relations::add_relation(&db, eid, &case_id, "derived_from") {
+            if let Err(e) = relations::add_relation(db, eid, &case_id, "derived_from") {
                 tracing::warn!(error = %e, "relate evidence→case failed");
             }
         }
@@ -637,9 +670,9 @@ pub fn commit_case_persist(
         format!("案号 {case_number}")
     };
     let message = match (n_inserted, n_updated) {
-        (0, u) if u > 0 => format!("已更新知识库 {u} 条（{src_label}，未重复插入）。"),
-        (i, 0) if i > 0 => format!("已写入知识库 {i} 条（{src_label}）。"),
-        (i, u) => format!("已沉淀知识库 {saved} 条（新增 {i}、更新 {u}；{src_label}）。"),
+        (0, u) if u > 0 => format!("已更新办案经验 {u} 条（{src_label}，未重复插入）。"),
+        (i, 0) if i > 0 => format!("已写入办案经验 {i} 条（{src_label}）。"),
+        (i, u) => format!("已沉淀办案经验 {saved} 条（新增 {i}、更新 {u}；{src_label}）。"),
     };
 
     Ok(PersistResult {
@@ -649,16 +682,6 @@ pub fn commit_case_persist(
         updated_existing: any_updated,
         message,
     })
-}
-
-/// One-shot persist (all drafts selected) — kept for compatibility.
-#[tauri::command]
-pub fn persist_case_analysis(
-    state: State<'_, AppState>,
-    markdown: String,
-) -> Result<PersistResult, GuiError> {
-    let (_cn, drafts) = build_persist_drafts(markdown.trim())?;
-    commit_case_persist(state, drafts)
 }
 
 fn upsert_by_source(
@@ -746,5 +769,84 @@ mod tests {
             err.contains("经验弹药") || err.contains("弹药"),
             "{err}"
         );
+    }
+
+    fn temp_kb() -> (std::path::PathBuf, rusqlite::Connection) {
+        let dir = std::env::temp_dir().join(format!(
+            "lebi-kb-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("knowledge.db");
+        let conn = hermes_knowledge::db::init_db(&path).unwrap();
+        (dir, conn)
+    }
+
+    fn stub_draft(content: &str, selected: bool) -> PersistDraft {
+        PersistDraft {
+            entry_type: "rule".into(),
+            title: "测试短卡".into(),
+            content: content.into(),
+            summary: "摘要".into(),
+            source_ref: "测试来源#rule-1".into(),
+            tags: vec!["测试".into()],
+            selected,
+            already_exists: false,
+        }
+    }
+
+    #[test]
+    fn commit_writes_short_cards_and_updates_same_source() {
+        let (dir, conn) = temp_kb();
+        let (_cn, drafts) = build_persist_drafts(&sample_report_with_ammo()).expect("drafts");
+        assert_eq!(drafts.len(), 5);
+        let r = write_selected_drafts(&conn, drafts.clone()).unwrap();
+        assert!(
+            r.message.contains("办案经验") && r.message.contains("5"),
+            "{}",
+            r.message
+        );
+        assert!(!r.updated_existing);
+        let n: i32 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM kb_entries WHERE is_active = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 5);
+
+        let r2 = write_selected_drafts(&conn, drafts).unwrap();
+        assert!(r2.updated_existing);
+        assert!(r2.message.contains("更新"), "{}", r2.message);
+        let n2: i32 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM kb_entries WHERE is_active = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(n2, 5);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn commit_skips_unselected_and_rejects_dump() {
+        let (dir, conn) = temp_kb();
+        let empty = write_selected_drafts(&conn, vec![stub_draft("可复用要点写在这里。", false)]);
+        assert!(empty.unwrap_err().to_string().contains("至少勾选"));
+
+        let dump = stub_draft("完整分析见会话。请看上文长报告。", true);
+        let err = write_selected_drafts(&conn, vec![dump])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("完整分析见会话"), "{err}");
+
+        let long = stub_draft(&"甲".repeat(MAX_COMMIT_CHARS + 1), true);
+        let err = write_selected_drafts(&conn, vec![long])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("短卡") || err.contains("过"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -19,6 +19,7 @@ members = [
     "products/law-hermes",
     "crates/hermes-knowledge",
     "crates/hermes-law-corpus",
+    "crates/hermes-work",
 ]
 
 [workspace.package]
@@ -81,6 +82,7 @@ hermes-memory = { path = "crates/hermes-memory" }
 hermes-templates = { path = "crates/hermes-templates" }
 hermes-knowledge = { path = "crates/hermes-knowledge" }
 hermes-law-corpus = { path = "crates/hermes-law-corpus" }
+hermes-work = { path = "crates/hermes-work" }
 hermes-tools = { path = "crates/hermes-tools" }
 hermes-reflect = { path = "crates/hermes-reflect" }
 hermes-turn = { path = "crates/hermes-turn" }
