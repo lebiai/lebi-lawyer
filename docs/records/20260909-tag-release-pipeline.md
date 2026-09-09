@@ -20,7 +20,7 @@
 - [x] `.github/workflows/release.yml` 新建
 - [x] `docs/releases/release-notes.md` 新建（v2.0.0）
 - [x] 本台账
-- [ ] 打 `v2.0.0` tag 验证 → Release 出现 dmg/exe（验证后勾选）
+- [x] 打 `v2.0.0` tag 验证 → Release v2.0.0 已出现 dmg/exe（35.2MB dmg / 21.6MB exe，2026-09-09）
 
 ## 未做 / 后续
 - ubuntu `check`/`fmt` 历史红错未修（与发布路径解耦）；需原始日志定位后单独收口，或全库统一 `cargo fmt`。
