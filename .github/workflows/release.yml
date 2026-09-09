@@ -1,0 +1,126 @@
+name: Release Installers
+
+# Build distributable desktop installers and publish them to a GitHub Release:
+#   macOS   → .dmg   (scripts/build-dmg.sh)
+#   Windows → NSIS .exe installer (scripts/build-windows.sh)
+#
+# Trigger: push a tag `v*` (e.g. v2.0.0) or run manually (Actions →
+# Release Installers → Run workflow). Installers are unsigned; for
+# distribution beyond the team, codesign + notarize first (build-dmg.sh
+# documents APPLE_* env vars).
+#
+# 应用内「检查更新」读取 lebiai/lebi-lawyer 的 releases/latest（见
+# crates/hermes-gui/src/commands/update.rs），所以包名必须保持
+# LEBI-superlawyer_<version>_*.dmg / _*-setup.exe，且 Release 用 v<version>。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach installers to"
+        required: false
+        default: "v2.0.0"
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: write
+
+jobs:
+  macos-dmg:
+    name: macOS DMG
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --version '^2' --locked
+
+      - name: Build DMG
+        run: SIGN_ADHOC=1 scripts/build-dmg.sh
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: lebi-law-macos-dmg
+          path: target/release/bundle/dmg/LEBI-superlawyer_*.dmg
+          if-no-files-found: error
+
+  windows-nsis:
+    name: Windows EXE (NSIS)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --version '^2' --locked
+
+      - name: Build NSIS installer
+        shell: bash
+        run: scripts/build-windows.sh
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: lebi-law-windows-nsis
+          path: target/release/bundle/nsis/LEBI-superlawyer_*.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish installers to GitHub Release
+    needs: [macos-dmg, windows-nsis]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: lebi-law-macos-dmg
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: lebi-law-windows-nsis
+          path: dist
+
+      - name: Resolve release tag
+        id: tag
+        run: |
+          TAG="${{ github.event_name == 'push' && github.ref_name || inputs.tag }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Releasing ${TAG}"
+
+      # action-gh-release 的更新路径不补正文；先删旧 Release 再新建，
+      # 保证 body_path 每次注入最新发布说明（tag 本身保留）。
+      - name: Clear stale release
+        run: gh release delete "$TAG" --yes || true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          body_path: docs/releases/release-notes.md
+          files: dist/**/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
