@@ -12,15 +12,14 @@
 
 ## 方案
 - 守卫改为 `#[cfg(debug_assertions)]`（仅开发构建生效；release 使用内嵌前端资源）。
-- `show_crash_dialog` 增加 Windows `MessageBoxW`（零依赖 Win32 FFI）实现，未来启动错误可见。
+- （尝试过给 `show_crash_dialog` 加 Windows `MessageBoxW` FFI，但 workspace `unsafe_code = "forbid"` 编译不过 → 放弃，仅保留 eprintln + 开发者日志。）
 - 版本 2.0.0 → 2.0.1 重新发布。
 
 ## 代码面清单
 - [x] main.rs：前端守卫加 `#[cfg(debug_assertions)]`
-- [x] main.rs：Windows MessageBoxW 崩溃/守卫弹窗
 - [x] Cargo.toml / tauri.conf.json / Cargo.lock：2.0.1
 - [x] release-notes.md → v2.0.1
-- [ ] 打 v2.0.1 tag → Windows 真机复测启动（验证后勾选）
+- [ ] v2.0.1 Windows 构建绿 + 真机复测启动（验证后勾选）
 
 ## 未做
 - dmg/exe 体积差异说明（NSIS LZMA 单文件 vs DMG 磁盘镜像格式）→ 附于对话，无需改码。

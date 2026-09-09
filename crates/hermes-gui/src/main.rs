@@ -16,8 +16,9 @@ mod work_tools;
 use state::AppState;
 use tauri::Manager;
 
-/// Show a native dialog when the app crashes during startup.
-/// macOS: AppleScript dialog. Windows: MessageBox. Else: stderr only.
+/// Show a native macOS dialog when the app crashes during startup.
+/// Else: stderr only (Windows release has no console; logs still go to the
+/// developer log file via logging::init_developer_logging).
 fn show_crash_dialog(title: &str, message: &str) {
     #[cfg(target_os = "macos")]
     {
@@ -39,34 +40,6 @@ fn show_crash_dialog(title: &str, message: &str) {
                 ),
             ])
             .output();
-    }
-    #[cfg(target_os = "windows")]
-    {
-        #[link(name = "user32")]
-        extern "system" {
-            fn MessageBoxW(
-                hwnd: *mut core::ffi::c_void,
-                lp_text: *const u16,
-                lp_caption: *const u16,
-                u_type: u32,
-            ) -> i32;
-        }
-        const MB_OK: u32 = 0x0000_0000;
-        const MB_ICONERROR: u32 = 0x0000_0010;
-        fn wide(s: &str) -> Vec<u16> {
-            s.encode_utf16().chain(std::iter::once(0)).collect()
-        }
-        let text = wide(&format!("{title}\n\n{message}"));
-        let caption = wide(title);
-        // SAFETY: valid null-terminated UTF-16 strings; HWND(0) = no owner.
-        unsafe {
-            MessageBoxW(
-                core::ptr::null_mut(),
-                text.as_ptr(),
-                caption.as_ptr(),
-                MB_OK | MB_ICONERROR,
-            );
-        }
     }
     eprintln!("[FATAL] {}: {}", title, message);
 }
